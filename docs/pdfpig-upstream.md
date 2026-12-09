@@ -1,0 +1,40 @@
+# Candidates for PdfPig
+
+PlasticPdf builds on PdfPig and does not re-implement it. Where a feature needs a low-level capability that PdfPig
+does not offer (or only internally), the capability belongs in PdfPig. This list collects those capabilities, in the
+order in which they unblock the most PlasticPdf features. Each would be a separate pull request to
+[UglyToad/PdfPig](https://github.com/UglyToad/PdfPig), best discussed with the maintainers first.
+
+State checked: PdfPig master `d6339bc` (2026-12-05).
+
+## Small: API access to what PdfPig already has
+
+| # | Capability | Why | Today in PdfPig |
+|---|---|---|---|
+| 1 | **Object reference of a page**, e.g. `Page.Reference` or a public `Catalog.GetPageNode(int)` | Every edit of an existing page replaces the page object. PlasticPdf walks `/Kids` itself to find the references. | `Catalog.Pages` and `Pages.GetPageNode` are internal; `PageTreeNode.Reference` is public but unreachable. |
+| 2 | **Read back pending objects** of `PdfIncrementalUpdateBuilder`, e.g. `TryGetObject(IndirectReference, out IToken)` | Several edits of the same object (rotate, then stamp) must build on each other. PlasticPdf mirrors the replacements. | The pending objects are private. |
+| 3 | **Trailer entries in incremental updates**, at least setting `/Info` | Changing metadata of a document that has no `/Info` yet. | `/Root` and `/Info` are copied from the previous trailer. |
+
+## Medium: writing onto existing pages
+
+| # | Capability | Why | Today in PdfPig |
+|---|---|---|---|
+| 4 | **Page content and resources in incremental updates**: a `PdfPageBuilder`-like API for an existing page of a `PdfIncrementalUpdateBuilder` (text with standard and TrueType fonts, images, shapes) | Stamps and watermarks with any Unicode text and with images, drawing on pages without rebuilding the document. | Fonts (`IWritingFont`, `TrueTypeWritingFont`, `CompositeTrueTypeWritingFont`), JPEG (`JpegHandler`) and PNG handling are internal and only reachable through `PdfDocumentBuilder`. |
+| 5 | **Import a page of another document as form XObject** (copy the object graph between documents) | PDF backgrounds and overlays, HTML stamps (render with Chromium, then place), several pages per sheet. | `WriterUtil.CopyToken` is internal; `PdfDocumentBuilder.AddPage(document, n)` copies whole pages only. |
+| 6 | **Signature placeholders in incremental updates**: reserve `/Contents`, fill `/ByteRange`, hand the signed ranges to a callback that returns the CMS container | PlasticPdf creates the CMS signature (it needs `System.Security.Cryptography.Pkcs`, which PdfPig should not depend on); the byte-level mechanics fit the writer. | Not available. PlasticPdf can patch the bytes after `Build()` meanwhile. |
+
+## Large: writer capabilities
+
+| # | Capability | Why | Today in PdfPig |
+|---|---|---|---|
+| 7 | **Encryption when writing** (standard security handler: AES-256, AES-128, RC4; user/owner password; permissions) for `PdfDocumentBuilder` and incremental updates of encrypted documents | Password protection is one of the most requested features. Reading already supports all of these. | Writers do not encrypt; `PdfIncrementalUpdateBuilder` rejects encrypted documents. |
+| 8 | **Full rewrite of an existing document** that keeps document-level structures (AcroForm, outlines, named destinations, structure tree, optional content, page labels) and drops unreferenced objects | Removing pages without losing forms and bookmarks, removing passwords faithfully, compacting files, and real redaction (the old revision must be gone). | `PdfMerger` and `PdfDocumentBuilder.AddPage(document, n)` copy pages but not document-level structures. |
+| 9 | **Object streams and cross-reference streams when writing** | Smaller files ("compress PDF"). | `PdfIncrementalUpdateBuilder` writes a cross-reference stream only when the previous section is one; no object streams. |
+| 10 | **Region-based content removal**: remove text, images and paths inside rectangles from content streams (a generalized `PdfTextRemover`) | Basis for redaction and for text replacement. | `PdfTextRemover` removes all text of pages. |
+| 11 | **Linearization** (fast web view) | Low priority. | Not available. |
+
+## What stays in PlasticPdf
+
+- HTML/URL/Markdown/XSLT → PDF with Chromium (heavy dependency, browser process).
+- Digital signatures: CMS/PAdES creation, timestamps, verification (dependency on `System.Security.Cryptography.Pkcs`).
+- Convenience on top of PdfPig: stamps, watermarks, headers/footers with placeholders, ZUGFeRD/Factur-X, PDF/A conversion workflows, form filling and flattening (the latter may move upstream once it is mature).

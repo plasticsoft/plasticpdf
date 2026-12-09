@@ -1,0 +1,134 @@
+# Feature matrix
+
+Which library covers which feature that commercial HTML-to-PDF/PDF-editing libraries advertise.
+The feature list was compiled from the **public documentation** of commercial PDF libraries (features pages, how-to index, API reference)
+on 2026-12-09; see [CONTRIBUTING.md](../CONTRIBUTING.md) for the clean-room rules.
+
+PdfPig was checked at the stable release **0.1.16** (2026-08-22) and at **master** (`d6339bc`, 2026-12-05,
+published as nightly `0.1.17-alpha-202612060029-d6339`).
+
+## Legend
+
+| Mark | Meaning |
+|---|---|
+| **PdfPig** | PdfPig already does it: use PdfPig. PlasticPdf does not wrap it. |
+| **PdfPig master** | In PdfPig master, not yet in a stable release. |
+| **PdfPig ecosystem** | A separate project of the PdfPig maintainers, e.g. [PdfPig.Rendering.Skia](https://github.com/BobLd/PdfPig.Rendering.Skia). |
+| ✅ **PlasticPdf** | Implemented in PlasticPdf. |
+| 🛠 **PlasticPdf** | Planned for PlasticPdf. |
+| ⬆ **Upstream** | A low-level capability PdfPig is missing; it belongs in PdfPig and is listed in [pdfpig-upstream.md](pdfpig-upstream.md). PlasticPdf does not re-implement it. |
+| — **Out of scope** | Needs an engine neither project should contain (Office layout, OCR, printer drivers). |
+
+## Creating and converting
+
+| Feature | Where | Notes |
+|---|---|---|
+| HTML string, HTML file, URL → PDF (Chromium) | 🛠 PlasticPdf.Chromium | Chromium via PuppeteerSharp. |
+| Zipped HTML site → PDF | 🛠 PlasticPdf.Chromium | |
+| Markdown → PDF | 🛠 PlasticPdf.Chromium | Markdig → HTML → Chromium. |
+| XML + XSLT → PDF | 🛠 PlasticPdf.Chromium | `XslCompiledTransform` → HTML → Chromium. |
+| Rendering options: paper size, orientation, margins, CSS media type, backgrounds, JavaScript, wait conditions, timeout, grayscale, cookies, HTTP headers, credentials | 🛠 PlasticPdf.Chromium | |
+| HTML headers/footers with page number, total pages, date, title | 🛠 PlasticPdf.Chromium | Chromium's header/footer templates. |
+| Bookmarks from headings, tagged PDF (accessibility) | 🛠 PlasticPdf.Chromium | Chromium's document outline and tagged output. |
+| Table of contents with page numbers, PDF forms from HTML inputs | 🛠 PlasticPdf.Chromium (later) | Needs element positions after layout. |
+| Razor / CSHTML / ASPX / Blazor → PDF | — | Render the view to an HTML string with ASP.NET, then HTML → PDF. |
+| DOCX / RTF → PDF, Word mail merge | — Out of scope | Needs an Office layout engine (e.g. LibreOffice). |
+| New PDF with text, images, shapes, links | **PdfPig** | `PdfDocumentBuilder`. |
+| JPEG / PNG → PDF | **PdfPig** | `PdfPageBuilder.AddJpeg` / `AddPng`. Other image formats: convert to PNG first. |
+
+## Organizing pages
+
+| Feature | Where | Notes |
+|---|---|---|
+| Merge documents, append/prepend/insert | **PdfPig** | `PdfMerger` (with page selection). Forms and bookmarks of the inputs are not carried over → ⬆ full rewrite. |
+| Split, copy, extract, remove, reorder pages | **PdfPig** | `PdfMerger` with page selection, `PdfDocumentBuilder.AddPage(document, pageNumber)`. Same caveat. |
+| Page size and rotation (read) | **PdfPig** | `Page.Width/Height/MediaBox/CropBox/Rotation`. |
+| Rotate pages | ✅ PlasticPdf | `PdfEditor.SetPageRotation`, `RotatePages`. |
+| Resize pages, extend margins, scale content | 🛠 PlasticPdf | Media/crop box plus a content transformation, as an incremental update. |
+| Several pages on one sheet (N-up) | ⬆ Upstream, then 🛠 PlasticPdf | Needs a page imported as form XObject. |
+
+## Editing content
+
+| Feature | Where | Notes |
+|---|---|---|
+| Text stamps, text watermark, text headers/footers with `{page}`, `{total-pages}`, `{date}`, `{time}`, `{title}` | ✅ PlasticPdf | `PdfEditor.ApplyStamp(TextStamp)`, `AddWatermark`, `AddTextHeader`, `AddTextFooter`; alignment, offsets, rotation, opacity, behind/over content; correct on rotated pages. Standard fonts only for now. |
+| Stamps with embedded TrueType fonts (any Unicode text) | ⬆ Upstream, then 🛠 PlasticPdf | PdfPig's font writers are internal and only usable through `PdfDocumentBuilder`. |
+| Image stamps | ⬆ Upstream, then 🛠 PlasticPdf | PdfPig's JPEG/PNG image writing is internal. |
+| HTML stamps/watermarks, HTML headers/footers on existing PDFs | 🛠 PlasticPdf.Chromium + ⬆ page import | Render the HTML with Chromium, place the page as form XObject. |
+| PDF page as background or foreground of other pages | ⬆ Upstream, then 🛠 PlasticPdf | Page import as form XObject. |
+| Draw text, lines, rectangles, images on existing pages | **PdfPig** / ⬆ Upstream | Today via `PdfDocumentBuilder.AddPage(document, n)` (rebuilds the document); in place as an incremental update → upstream. |
+| Find and replace text | 🛠 PlasticPdf | Text located with PdfPig's letters; content stream rewrite. |
+| Redact text and regions | 🛠 PlasticPdf + ⬆ Upstream | True removal needs region-based content removal and a full rewrite so the old revision is gone. |
+| List fonts of a document | **PdfPig** | Via pages' letters and resources. Adding/embedding fonts → ⬆. |
+
+## Extracting
+
+| Feature | Where | Notes |
+|---|---|---|
+| Text of the document, a page, page ranges; reading order | **PdfPig** | `Page.Text`, `GetWords`, DocumentLayoutAnalysis (`ContentOrderTextExtractor`, reading-order detectors). |
+| Text of optional content layers | **PdfPig** | `Page.GetOptionalContents()`. |
+| Images | **PdfPig** | `Page.GetImages()`, `IPdfImage.TryGetPng`. |
+| OCR | — Out of scope | |
+
+## Rasterizing and other output formats
+
+| Feature | Where | Notes |
+|---|---|---|
+| PDF pages → PNG/JPEG/bitmaps, thumbnails | **PdfPig ecosystem** | PdfPig.Rendering.Skia. |
+| Sanitize by rasterizing (flatten everything to images) | **PdfPig ecosystem** + **PdfPig** | Render with PdfPig.Rendering.Skia, rebuild with `PdfDocumentBuilder.AddPng`. |
+| PDF → HTML / SVG | — for now | Could build on PdfPig's letters plus a renderer. |
+| Printing | — Out of scope | Rasterize, then print with the platform's API. |
+
+## Forms
+
+| Feature | Where | Notes |
+|---|---|---|
+| Read fields and values | **PdfPig** | `PdfDocument.TryGetForm`. |
+| Fill text fields, check boxes, radio buttons, choices (with appearance streams) | 🛠 PlasticPdf | Incremental update. Could move upstream later. |
+| Flatten forms and annotations | 🛠 PlasticPdf | Appearance streams into page content. |
+| Create new fields | 🛠 PlasticPdf (later) | |
+
+## Security and signatures
+
+| Feature | Where | Notes |
+|---|---|---|
+| Open password-protected documents | **PdfPig** | `ParsingOptions.Password`. |
+| Encrypt (user/owner password, permissions, AES-256) | ⬆ Upstream | Encryption has to happen in PdfPig's writers. |
+| Remove a password | **PdfPig** (partly) / ⬆ Upstream | `PdfDocumentBuilder` writes unencrypted copies of pages; a faithful copy needs the full rewrite. |
+| Edit encrypted documents incrementally | ⬆ Upstream | `PdfIncrementalUpdateBuilder` rejects encrypted documents. |
+| Sign (PKCS#12/X509, PAdES, RFC 3161 timestamp, visible signature) | 🛠 PlasticPdf | Incremental update + `System.Security.Cryptography.Pkcs`. |
+| Verify signatures, detect changes after signing | 🛠 PlasticPdf | Uses `Structure.LocateDictionaryValue` and `Structure.Revisions` (PdfPig master). |
+| Remove signatures | 🛠 PlasticPdf | |
+| Revision history: list revisions, open an earlier revision | **PdfPig master** | `Structure.Revisions`. |
+| Save changes as a new revision | **PdfPig master** | `PdfIncrementalUpdateBuilder`; every `PdfEditor` edit is one. |
+| Remove JavaScript, actions, embedded files | 🛠 PlasticPdf / **PdfPig master** | Embedded files: `PdfIncrementalUpdateBuilder.RemoveEmbeddedFile`. |
+
+## Metadata, bookmarks, annotations, attachments
+
+| Feature | Where | Notes |
+|---|---|---|
+| Read document information and XMP | **PdfPig** | `PdfDocument.Information`, `TryGetXmpMetadata`. |
+| Set metadata of new documents | **PdfPig** | `PdfDocumentBuilder.DocumentInformation`, `XmpMetadata`. |
+| Change metadata of existing documents | 🛠 PlasticPdf + ⬆ Upstream | Replacing `/Info` works today; adding `/Info` to a trailer without one needs the builder. |
+| Read bookmarks | **PdfPig** | `TryGetBookmarks`. |
+| Bookmarks of new documents | **PdfPig** | `PdfDocumentBuilder.Bookmarks`. |
+| Add/remove bookmarks of existing documents | 🛠 PlasticPdf | |
+| Read annotations | **PdfPig** | `Page.GetAnnotations()`. |
+| Links in new documents | **PdfPig** | `PdfPageBuilder` link annotations. |
+| Add/remove annotations of existing documents (note, ink, highlight, link) | 🛠 PlasticPdf | |
+| Read attachments | **PdfPig** | `Advanced.TryGetEmbeddedFiles`. |
+| Add/remove attachments | **PdfPig master** | `PdfDocumentBuilder.AddEmbeddedFile`, `PdfIncrementalUpdateBuilder.AddEmbeddedFile/RemoveEmbeddedFile`. |
+| Optional content layers: toggle visibility | 🛠 PlasticPdf | |
+
+## Standards, size and output
+
+| Feature | Where | Notes |
+|---|---|---|
+| PDF/A-1a/1b/2a/2b/3a/3b for new documents | **PdfPig** | `PdfDocumentBuilder.ArchiveStandard`. |
+| Convert existing documents to PDF/A | 🛠 PlasticPdf (later) | Best effort; fonts that are not embedded need ⬆ font embedding. |
+| PDF/UA | 🛠 PlasticPdf.Chromium | Tagged output from Chromium. |
+| ZUGFeRD / Factur-X (PDF/A-3 + invoice XML) | 🛠 PlasticPdf | Builds on PdfPig master's `AddEmbeddedFile` with relationship. |
+| Compress streams, object streams, drop unused objects | ⬆ Upstream | Belongs in PdfPig's writer. |
+| Recompress/downsample images | — for now | Needs an image codec. |
+| Linearize (fast web view) | ⬆ Upstream (low priority) | |
+| Choose the PDF version | **PdfPig** | `PdfDocumentBuilder(version)`. |
