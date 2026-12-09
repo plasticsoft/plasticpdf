@@ -1,5 +1,6 @@
 using System.Text;
 using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.Filters;
 using UglyToad.PdfPig.Tokens;
 
 namespace PlasticPdf.Internal;
@@ -104,14 +105,26 @@ internal sealed class PageEditor
             return contents;
         }
 
-        saveStateStream ??= objects.Add(CreateStream(Encoding.ASCII.GetBytes("q\n")));
-        restoreStateStream ??= objects.Add(CreateStream(Encoding.ASCII.GetBytes("\nQ\n")));
+        saveStateStream ??= objects.Add(CreateStream(Encoding.ASCII.GetBytes("q\n"), compress: false));
+        restoreStateStream ??= objects.Add(CreateStream(Encoding.ASCII.GetBytes("\nQ\n"), compress: false));
         return [saveStateStream, .. contents, restoreStateStream];
     }
 
     /// <summary>
-    /// Creates an uncompressed content stream. Stamp content is a few hundred bytes, so compressing it would gain
-    /// little (PdfPig's compressor is internal).
+    /// Creates a content stream, Flate-compressed with PdfPig's <see cref="FlateFilter"/>. PdfPig's writer sets
+    /// <c>/Length</c>. Streams of a few bytes stay uncompressed, as the compression would make them larger.
     /// </summary>
-    internal static StreamToken CreateStream(byte[] data) => new(DictionaryToken.Empty, data);
+    internal static StreamToken CreateStream(byte[] data, bool compress = true)
+    {
+        if (!compress)
+        {
+            return new StreamToken(DictionaryToken.Empty, data);
+        }
+
+        using var input = new MemoryStream(data);
+        var encoded = new FlateFilter().Encode(input, DictionaryToken.Empty);
+        return new StreamToken(
+            new DictionaryToken(new Dictionary<NameToken, IToken> { [NameToken.Filter] = NameToken.FlateDecode }),
+            encoded);
+    }
 }
