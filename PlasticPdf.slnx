@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PlasticPdf/PlasticPdf.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PlasticPdf.Tests/PlasticPdf.Tests.csproj" />
+  </Folder>
+</Solution>
