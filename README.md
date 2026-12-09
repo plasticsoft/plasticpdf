@@ -9,6 +9,8 @@ have – the ones commercial libraries sell. PlasticPdf builds on PdfPig and com
 - **Change existing documents** (stamps, watermarks, headers/footers, rotation, later signatures, forms, …) or
   **convert HTML to PDF**? Use PlasticPdf.
 
+Website: https://plasticsoft.github.io/plasticpdf/
+
 The name came up in [PdfPig discussion #1451](https://github.com/UglyToad/PdfPig/discussions/1451).
 
 > Status: early alpha. See the [feature matrix](docs/feature-matrix.md) for what exists, what is planned and what

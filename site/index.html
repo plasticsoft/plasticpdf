@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PlasticPdf: PDF editing and HTML to PDF for .NET</title>
+  <meta name="description" content="Free, open-source PDF features for .NET on top of PdfPig: watermarks, stamps, headers and footers, page rotation and HTML to PDF with Chromium.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#F8F8FA" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#13171C" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" href="assets/favicon-64.png" type="image/png">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="PlasticPdf: PDF editing and HTML to PDF for .NET">
+  <meta property="og:description" content="Free, open-source PDF features for .NET on top of PdfPig.">
+  <meta property="og:url" content="https://plasticsoft.github.io/plasticpdf/">
+  <meta property="og:image" content="https://plasticsoft.github.io/plasticpdf/assets/social-preview.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="preload" href="assets/fonts/recursive.woff2" as="font" type="font/woff2" crossorigin>
+  <script>document.documentElement.classList.add("js");</script>
+  <link rel="stylesheet" href="styles.css">
+  <script src="main.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <a class="brand" href="./">
+      <img src="assets/favicon-64.png" alt="" width="28" height="28">
+      PlasticPdf
+    </a>
+    <a class="header-link" href="https://github.com/plasticsoft/plasticpdf">GitHub</a>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <picture class="hero-logo">
+        <source srcset="assets/logo-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="assets/logo-light.webp" width="960" height="960"
+             alt="PlasticPDF logo: a red PDF page with a translucent ribbon looping through it">
+      </picture>
+      <div class="hero-text">
+        <h1>The PDF features PdfPig doesn’t have</h1>
+        <p class="lede">
+          Watermarks, stamps, headers and footers, page rotation and HTML to PDF with Chromium, for .NET.
+          Free and open source under the Apache License 2.0.
+        </p>
+        <p class="actions">
+          <a class="button button-primary" href="https://github.com/plasticsoft/plasticpdf">View on GitHub</a>
+          <a class="button" href="https://github.com/plasticsoft/plasticpdf/blob/main/docs/feature-matrix.md">Compare features</a>
+        </p>
+      </div>
+    </section>
+
+    <section class="section split" aria-labelledby="split-title">
+      <h2 id="split-title">PdfPig reads. PlasticPdf changes.</h2>
+      <p class="section-intro">
+        PlasticPdf is a companion to <a href="https://github.com/UglyToad/PdfPig">PdfPig</a>, not a replacement.
+        It builds on PdfPig’s parser and writer and never re-implements them; when PdfPig lacks something
+        low-level, it goes <a href="https://github.com/plasticsoft/plasticpdf/blob/main/docs/pdfpig-upstream.md">upstream</a>.
+      </p>
+      <div class="split-columns">
+        <div class="split-column">
+          <h3>Use PdfPig to</h3>
+          <ul>
+            <li>extract text, words and images</li>
+            <li>create new documents</li>
+            <li>merge and split documents</li>
+            <li>read forms, bookmarks and attachments</li>
+          </ul>
+        </div>
+        <div class="split-column split-column-plastic">
+          <h3>Use PlasticPdf to</h3>
+          <ul>
+            <li>add watermarks, stamps, headers and footers</li>
+            <li>rotate pages</li>
+            <li>turn HTML, Markdown and web pages into PDFs</li>
+            <li>sign and fill forms, once those land</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="section demo" aria-labelledby="demo-title">
+      <h2 id="demo-title">Edit a PDF in a few lines</h2>
+      <div class="demo-grid">
+        <div class="demo-text">
+<pre class="code"><code><span class="k">using</span> <span class="k">var</span> document = <span class="t">PdfDocument</span>.Open(<span class="s">"report.pdf"</span>);
+<span class="k">var</span> editor = <span class="k">new</span> <span class="t">PdfEditor</span>(document);
+
+editor.AddWatermark(<span class="s">"DRAFT"</span>);
+editor.AddTextFooter(<span class="s">"Page {page} of {total-pages}"</span>);
+
+<span class="t">File</span>.WriteAllBytes(<span class="s">"report-draft.pdf"</span>, editor.Build());</code></pre>
+          <p class="note">
+            PlasticPdf writes its changes as an incremental update: the original bytes stay as they are, so existing
+            signatures remain valid. Stamps are placed as the viewer shows the page, also on rotated pages.
+          </p>
+        </div>
+        <figure class="sheet" aria-label="The first page of the result: a diagonal DRAFT watermark across the page and the footer Page 1 of 3">
+          <div class="sheet-content" aria-hidden="true">
+            <p class="sheet-title">Quarterly report</p>
+            <p class="sheet-subtitle">Third quarter 2026</p>
+            <p>Revenue grew by twelve percent compared with the second quarter, driven by the northern region and
+              the new subscription plans. Costs stayed within the budget.</p>
+            <p>Hiring continued in engineering and support. The office move planned for November has been
+              postponed to the first quarter of next year.</p>
+            <p>The board will discuss the investment plan at its next meeting.</p>
+          </div>
+          <span class="sheet-watermark" aria-hidden="true">DRAFT</span>
+          <span class="sheet-footer" aria-hidden="true">Page 1 of 3</span>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section html-to-pdf" aria-labelledby="html-title">
+      <h2 id="html-title">Turn HTML into a PDF with Chromium</h2>
+<pre class="code"><code><span class="k">await</span> <span class="k">using</span> <span class="k">var</span> renderer = <span class="k">new</span> <span class="t">ChromiumPdfRenderer</span>();
+renderer.RenderOptions.PaperSize = <span class="t">PaperSize</span>.A4;
+renderer.RenderOptions.TextFooter = <span class="k">new</span> <span class="t">TextHeaderFooter</span> { CenterText = <span class="s">"Page {page} of {total-pages}"</span> };
+
+<span class="k">var</span> pdf = <span class="k">await</span> renderer.RenderHtmlAsync(html);</code></pre>
+      <div class="prose">
+        <p>
+          Render HTML strings, files and web pages, Markdown, XML with XSLT and zipped sites. Set the paper size,
+          margins and CSS media type, add HTML or text headers and footers, create bookmarks from headings, write a
+          tagged PDF or print in grayscale without losing selectable text.
+        </p>
+        <p>
+          PlasticPdf uses an installed Chrome or Edge, or downloads Chrome’s headless shell on first use.
+          Rendering HTML that users can change? Limit what the page may load with
+          <code>RequestFilters.NoNetwork</code> and turn off JavaScript.
+        </p>
+      </div>
+    </section>
+
+    <section class="section facts" aria-labelledby="facts-title">
+      <h2 id="facts-title">Where it stands</h2>
+      <dl class="fact-list">
+        <div>
+          <dt>Runs on</dt>
+          <dd>.NET Framework 4.6.2 and later, .NET 8 and .NET 10, on Windows, Linux and macOS.</dd>
+        </div>
+        <div>
+          <dt>Status</dt>
+          <dd>Early alpha. The packages are not on NuGet yet; build from source.</dd>
+        </div>
+        <div>
+          <dt>Next</dt>
+          <dd>Digital signatures and form filling, and the PdfPig changes they need.</dd>
+        </div>
+        <div>
+          <dt>License</dt>
+          <dd>Apache License 2.0, like PdfPig.</dd>
+        </div>
+      </dl>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>
+      PlasticPdf on <a href="https://github.com/plasticsoft/plasticpdf">GitHub</a>.
+      Built on <a href="https://github.com/UglyToad/PdfPig">PdfPig</a>.
+      Logo by <a href="https://github.com/tonyqus">tonyqus</a>, suggested in
+      <a href="https://github.com/plasticsoft/plasticpdf/issues/1">issue #1</a>.
+      Set in <a href="https://www.recursive.design/">Recursive</a> (SIL Open Font License).
+    </p>
+  </footer>
+</body>
+</html>
