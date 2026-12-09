@@ -11,9 +11,9 @@ State checked: PdfPig master `d6339bc` (2026-12-05).
 
 | # | Capability | Why | Today in PdfPig |
 |---|---|---|---|
-| 1 | **Object reference of a page**, e.g. `Page.Reference` or a public `Catalog.GetPageNode(int)` | Every edit of an existing page replaces the page object. PlasticPdf walks `/Kids` itself to find the references. | `Catalog.Pages` and `Pages.GetPageNode` are internal; `PageTreeNode.Reference` is public but unreachable. |
+| 1 | **Object reference of a page**: a public `Catalog.GetPageNode(int)` returning the public `PageTreeNode` (in preparation) | Every edit of an existing page replaces the page object. PlasticPdf walks `/Kids` itself to find the references. | `Catalog.Pages` and `Pages.GetPageNode` are internal; `PageTreeNode.Reference` is public but unreachable. |
 | 2 | **Read back pending objects** of `PdfIncrementalUpdateBuilder`, e.g. `TryGetObject(IndirectReference, out IToken)` | Several edits of the same object (rotate, then stamp) must build on each other. PlasticPdf mirrors the replacements. | The pending objects are private. |
-| 3 | **Trailer entries in incremental updates**, at least setting `/Info` | Changing metadata of a document that has no `/Info` yet. | `/Root` and `/Info` are copied from the previous trailer. |
+| 3 | **Document information in incremental updates**: `PdfIncrementalUpdateBuilder.SetDocumentInformation(DictionaryToken)`, without XMP synchronization (in preparation) | Changing metadata of a document that has no `/Info` yet. | `/Root` and `/Info` are copied from the previous trailer. |
 
 ## Medium: writing onto existing pages
 
