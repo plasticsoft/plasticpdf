@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>PlasticPdf.Chromium</RootNamespace>
+    <Description>HTML, URL, Markdown and XML to PDF with Chromium (through PuppeteerSharp). Part of PlasticPdf, the PdfPig companion.</Description>
+    <PackageTags>$(PackageTags);chromium;puppeteer;markdown-to-pdf</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../PlasticPdf/PlasticPdf.csproj" />
+    <PackageReference Include="PuppeteerSharp" />
+    <PackageReference Include="Markdig" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources/markdown.css" LogicalName="PlasticPdf.Chromium.Resources.markdown.css" />
+    <EmbeddedResource Include="Resources/grayscale.js" LogicalName="PlasticPdf.Chromium.Resources.grayscale.js" />
+  </ItemGroup>
+
+</Project>

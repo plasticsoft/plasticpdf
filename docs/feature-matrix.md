@@ -23,13 +23,14 @@ published as nightly `0.1.17-alpha-202612060029-d6339`).
 
 | Feature | Where | Notes |
 |---|---|---|
-| HTML string, HTML file, URL → PDF (Chromium) | 🛠 PlasticPdf.Chromium | Chromium via PuppeteerSharp. |
-| Zipped HTML site → PDF | 🛠 PlasticPdf.Chromium | |
-| Markdown → PDF | 🛠 PlasticPdf.Chromium | Markdig → HTML → Chromium. |
-| XML + XSLT → PDF | 🛠 PlasticPdf.Chromium | `XslCompiledTransform` → HTML → Chromium. |
-| Rendering options: paper size, orientation, margins, CSS media type, backgrounds, JavaScript, wait conditions, timeout, grayscale, cookies, HTTP headers, credentials | 🛠 PlasticPdf.Chromium | |
-| HTML headers/footers with page number, total pages, date, title | 🛠 PlasticPdf.Chromium | Chromium's header/footer templates. |
-| Bookmarks from headings, tagged PDF (accessibility) | 🛠 PlasticPdf.Chromium | Chromium's document outline and tagged output. |
+| HTML string, HTML file, URL → PDF (Chromium) | ✅ PlasticPdf.Chromium | `ChromiumPdfRenderer.RenderHtmlAsync`, `RenderHtmlFileAsync`, `RenderUrlAsync` (and blocking versions). Chromium via PuppeteerSharp; installed Chrome/Edge or downloaded `chrome-headless-shell`. |
+| Zipped HTML site → PDF | ✅ PlasticPdf.Chromium | `RenderZipAsync`. |
+| Markdown → PDF | ✅ PlasticPdf.Chromium | `RenderMarkdownAsync`, `RenderMarkdownFileAsync`: Markdig with common extensions, default style sheet. |
+| XML + XSLT → PDF | ✅ PlasticPdf.Chromium | `RenderXmlAsync`; XSLT scripts and `document()` are disabled. |
+| Rendering options: paper size, orientation, margins, CSS media type, backgrounds, scale, viewport, JavaScript, custom CSS/JS, wait conditions (selector, JS condition, network idle, delay), timeout, grayscale, title, cookies, HTTP headers, credentials, page ranges | ✅ PlasticPdf.Chromium | `ChromiumRenderOptions`. Grayscale recolors CSS and keeps text and vectors (a CSS filter would rasterize the page). |
+| HTML headers/footers with page number, total pages, date, title, URL | ✅ PlasticPdf.Chromium | `HtmlHeader`/`HtmlFooter` (Chromium's templates). |
+| Text headers/footers (left/center/right) with first page number | ✅ PlasticPdf.Chromium | `TextHeader`/`TextFooter`, `FirstPageNumber`; drawn with PlasticPdf's stamps. |
+| Bookmarks from headings, tagged PDF (accessibility) | ✅ PlasticPdf.Chromium | `GenerateBookmarks`, `GenerateTaggedPdf`. |
 | Table of contents with page numbers, PDF forms from HTML inputs | 🛠 PlasticPdf.Chromium (later) | Needs element positions after layout. |
 | Razor / CSHTML / ASPX / Blazor → PDF | — | Render the view to an HTML string with ASP.NET, then HTML → PDF. |
 | DOCX / RTF → PDF, Word mail merge | — Out of scope | Needs an Office layout engine (e.g. LibreOffice). |
@@ -126,7 +127,7 @@ published as nightly `0.1.17-alpha-202612060029-d6339`).
 |---|---|---|
 | PDF/A-1a/1b/2a/2b/3a/3b for new documents | **PdfPig** | `PdfDocumentBuilder.ArchiveStandard`. |
 | Convert existing documents to PDF/A | 🛠 PlasticPdf (later) | Best effort; fonts that are not embedded need ⬆ font embedding. |
-| PDF/UA | 🛠 PlasticPdf.Chromium | Tagged output from Chromium. |
+| PDF/UA | 🛠 PlasticPdf.Chromium | Tagged output exists (`GenerateTaggedPdf`); PDF/UA identification and checks are open. |
 | ZUGFeRD / Factur-X (PDF/A-3 + invoice XML) | 🛠 PlasticPdf | Builds on PdfPig master's `AddEmbeddedFile` with relationship. |
 | Compress streams, object streams, drop unused objects | ⬆ Upstream | Belongs in PdfPig's writer. |
 | Recompress/downsample images | — for now | Needs an image codec. |

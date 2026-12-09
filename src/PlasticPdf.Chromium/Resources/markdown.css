@@ -1,0 +1,19 @@
+/* Default style sheet for Markdown rendered by PlasticPdf.Chromium. Override with ChromiumRenderOptions.CustomCss. */
+html { font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 11pt; line-height: 1.5; color: #1f2328; }
+body { margin: 0; }
+h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.4em 0 0.6em; break-after: avoid; }
+h1 { font-size: 2em; border-bottom: 1px solid #d0d7de; padding-bottom: 0.3em; }
+h2 { font-size: 1.5em; border-bottom: 1px solid #d0d7de; padding-bottom: 0.3em; }
+h3 { font-size: 1.25em; }
+p, ul, ol, table, pre, blockquote { margin: 0 0 1em; }
+a { color: #0969da; text-decoration: none; }
+code { font-family: ui-monospace, "SF Mono", Consolas, "Liberation Mono", monospace; font-size: 0.9em; background: #f6f8fa; padding: 0.15em 0.35em; border-radius: 4px; }
+pre { background: #f6f8fa; padding: 0.8em 1em; border-radius: 6px; overflow-x: auto; break-inside: avoid; }
+pre code { background: none; padding: 0; }
+blockquote { color: #59636e; border-left: 0.25em solid #d0d7de; padding: 0 1em; }
+table { border-collapse: collapse; }
+th, td { border: 1px solid #d0d7de; padding: 0.35em 0.8em; }
+th { background: #f6f8fa; }
+tr { break-inside: avoid; }
+img { max-width: 100%; }
+hr { border: 0; border-top: 1px solid #d0d7de; margin: 1.5em 0; }

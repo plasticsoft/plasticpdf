@@ -12,7 +12,9 @@ The name came up in [PdfPig discussion #1451](https://github.com/UglyToad/PdfPig
 > Status: early alpha. See the [feature matrix](docs/feature-matrix.md) for what exists, what is planned and what
 > PdfPig already covers.
 
-## Example
+## Examples
+
+### Editing an existing PDF
 
 ```csharp
 using PlasticPdf;
@@ -38,6 +40,27 @@ editor.RotatePages(90, 3);
 File.WriteAllBytes("report-stamped.pdf", editor.Build());
 ```
 
+### HTML to PDF
+
+```csharp
+using PlasticPdf.Chromium;
+
+await using var renderer = new ChromiumPdfRenderer();   // finds Chrome/Edge or downloads chrome-headless-shell
+renderer.RenderOptions.PaperSize = PaperSize.A4;
+renderer.RenderOptions.HtmlHeader = new HtmlHeaderFooter("<div style='text-align:right'>{title}</div>");
+renderer.RenderOptions.TextFooter = new TextHeaderFooter { CenterText = "Page {page} of {total-pages}" };
+
+File.WriteAllBytes("invoice.pdf", await renderer.RenderHtmlAsync(html, baseUrl: "assets/"));
+File.WriteAllBytes("site.pdf", await renderer.RenderUrlAsync("https://example.com"));
+File.WriteAllBytes("readme.pdf", await renderer.RenderMarkdownFileAsync("README.md"));
+```
+
+The renderer returns the PDF's bytes: open them with PdfPig to read them, or with `PdfEditor` to change them.
+Rendering untrusted HTML: turn off JavaScript (`EnableJavaScript = false`) and do not give it a local folder as
+base URL, since the page can then load local files.
+
+### How editing works
+
 `PdfEditor` writes all changes as one incremental update with PdfPig's `PdfIncrementalUpdateBuilder`: the original
 bytes stay untouched, so existing signatures remain valid and the edit can be undone by truncating the file.
 
@@ -46,7 +69,10 @@ bytes stay untouched, so existing signatures remain valid and the edit can be un
 | Package | Content | State |
 |---|---|---|
 | `PlasticPdf` | Editing existing documents on top of PdfPig | alpha |
-| `PlasticPdf.Chromium` | HTML, URL, Markdown → PDF with Chromium | planned |
+| `PlasticPdf.Chromium` | HTML, URL, Markdown, XML/XSLT, zipped sites → PDF with Chromium | alpha |
+
+Targets: .NET Standard 2.0 (.NET Framework 4.6.2+, .NET Core 3.1+), .NET 8 and .NET 10, on Windows, Linux and
+macOS.
 
 PlasticPdf currently builds on a PdfPig nightly (`0.1.17-alpha`), because it uses features of PdfPig master
 (`PdfIncrementalUpdateBuilder`, document revisions). It moves to PdfPig 0.1.17 once that is released.
