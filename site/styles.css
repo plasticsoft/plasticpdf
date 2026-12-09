@@ -1,0 +1,480 @@
+/* PlasticPdf site. Colors are taken from the logo; one typeface, Recursive, whose axes give each role its voice:
+   casual for headings, linear for text, monospace for code. */
+
+@font-face {
+  font-family: "Recursive";
+  src: url("assets/fonts/recursive.woff2") format("woff2");
+  font-weight: 300 1000;
+  font-style: oblique 0deg 15deg;
+  font-display: swap;
+}
+
+:root {
+  --paper: #F8F8FA;        /* edge of the light logo */
+  --ink: #1E3752;          /* "Plastic" in the logo */
+  --ink-soft: #4A5D75;
+  --red: #E13449;          /* the PDF page */
+  --red-strong: #C9283D;   /* red that holds 4.5:1 for small text and white button labels */
+  --on-red: #FFFFFF;
+  --ribbon: #385E81;       /* the ribbon */
+  --ribbon-soft: #C5D3E2;
+  --code-bg: #1E3752;
+  --code-ink: #E6EDF5;
+  --code-keyword: #FF9AA8;
+  --code-type: #A9D8EA;
+  --code-string: #FFD9A0;
+  --sheet-shadow: 0 1px 2px rgb(30 55 82 / 12%), 0 18px 40px -12px rgb(30 55 82 / 28%);
+
+  --measure: 66ch;
+  --page: 1120px;
+  --gap: clamp(1.25rem, 3vw, 2.5rem);
+
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #13171C;      /* edge of the dark logo */
+    --ink: #E6EDF5;
+    --ink-soft: #A7B4C4;
+    --red: #F83D58;
+    --red-strong: #F83D58;
+    --on-red: #13171C;
+    --ribbon: #71B9CF;     /* the glowing ribbon */
+    --ribbon-soft: #2B3947;
+    --code-bg: #0C0F13;
+    --sheet-shadow: 0 0 0 1px rgb(113 185 207 / 18%), 0 20px 50px -16px rgb(0 0 0 / 70%);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "Recursive", system-ui, sans-serif;
+  font-variation-settings: "CASL" 0, "MONO" 0, "CRSV" 0.5;
+  font-weight: 400;
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
+
+h1,
+h2,
+h3 {
+  font-variation-settings: "CASL" 0.7, "MONO" 0, "CRSV" 0.5;
+  line-height: 1.1;
+  margin: 0;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: clamp(2.4rem, 5.2vw, 4.1rem);
+  font-weight: 800;
+  letter-spacing: -0.015em;
+}
+
+h2 {
+  font-size: clamp(1.75rem, 3.2vw, 2.4rem);
+  font-weight: 760;
+  letter-spacing: -0.01em;
+}
+
+h3 {
+  font-size: 1.2rem;
+  font-weight: 760;
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--ribbon);
+  text-decoration-thickness: 0.08em;
+  text-underline-offset: 0.18em;
+}
+
+a:hover {
+  color: var(--red-strong);
+}
+
+:focus-visible {
+  outline: 3px solid var(--ribbon);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+code {
+  font-family: "Recursive", ui-monospace, monospace;
+  font-variation-settings: "CASL" 0, "MONO" 1;
+  font-size: 0.92em;
+}
+
+.skip-link {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  padding: 0.5rem 1rem;
+  background: var(--ink);
+  color: var(--paper);
+  z-index: 10;
+}
+
+.skip-link:focus {
+  top: 1rem;
+}
+
+/* Header */
+
+.site-header {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 1.25rem var(--gap);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--ink);
+  text-decoration: none;
+  font-variation-settings: "CASL" 1, "MONO" 0;
+  font-weight: 800;
+  font-size: 1.15rem;
+}
+
+.brand img {
+  border-radius: 7px;
+}
+
+.header-link {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Hero: the logo, blended into the page by matching its background and fading out its outer edge */
+
+.hero {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 0 var(--gap) clamp(2rem, 6vw, 5rem);
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  align-items: center;
+  gap: var(--gap);
+}
+
+.hero-logo img {
+  display: block;
+  width: 100%;
+  height: auto;
+  -webkit-mask-image:
+    linear-gradient(to right, transparent, #000 9%, #000 91%, transparent),
+    linear-gradient(to bottom, transparent, #000 9%, #000 91%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to right, transparent, #000 9%, #000 91%, transparent),
+    linear-gradient(to bottom, transparent, #000 9%, #000 91%, transparent);
+  mask-composite: intersect;
+}
+
+.hero-text {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.lede {
+  max-width: 52ch;
+  font-size: 1.25rem;
+  color: var(--ink-soft);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.button {
+  display: inline-block;
+  padding: 0.7rem 1.25rem;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+  line-height: 1.2;
+}
+
+.button:hover {
+  color: var(--ink);
+  background: var(--ribbon-soft);
+}
+
+.button-primary {
+  background: var(--red-strong);
+  border-color: var(--red-strong);
+  color: var(--on-red);
+}
+
+.button-primary:hover {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--on-red);
+}
+
+/* Sections */
+
+.section {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: clamp(2.5rem, 6vw, 4.5rem) var(--gap);
+  display: grid;
+  gap: 1.5rem;
+}
+
+.section-intro,
+.note,
+.prose {
+  max-width: var(--measure);
+}
+
+.note {
+  color: var(--ink-soft);
+}
+
+.prose {
+  display: grid;
+  gap: 1rem;
+}
+
+/* PdfPig and PlasticPdf side by side: the rule above each column carries the library's color */
+
+.split-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+  margin-top: 0.5rem;
+}
+
+.split-column {
+  border-top: 4px solid var(--ribbon);
+  padding-top: 1rem;
+}
+
+.split-column-plastic {
+  border-top-color: var(--red);
+}
+
+.split-column ul {
+  margin: 0.75rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.split-column li + li {
+  margin-top: 0.35rem;
+}
+
+/* Code */
+
+.code {
+  margin: 0;
+  padding: 1.25rem 1.5rem;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  border-radius: 12px;
+  overflow-x: auto;
+  font-family: "Recursive", ui-monospace, monospace;
+  font-variation-settings: "CASL" 0, "MONO" 1;
+  font-size: 0.95rem;
+  line-height: 1.65;
+  tab-size: 4;
+}
+
+.code code {
+  font-size: inherit;
+}
+
+.code .k {
+  color: var(--code-keyword);
+}
+
+.code .t {
+  color: var(--code-type);
+}
+
+.code .s {
+  color: var(--code-string);
+}
+
+/* The demo: the code next to the page it produces */
+
+.demo-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
+  gap: var(--gap);
+  align-items: center;
+}
+
+.demo-text {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.sheet {
+  position: relative;
+  margin: 0;
+  aspect-ratio: 210 / 297;
+  background: #FFFFFF;
+  color: #1A1A1A;
+  box-shadow: var(--sheet-shadow);
+  border-radius: 2px;
+  overflow: hidden;
+  container-type: inline-size;
+  font-family: Helvetica, Arial, sans-serif;
+  font-variation-settings: normal;
+}
+
+.sheet-content {
+  padding: 12cqw 12cqw 0;
+  font-size: 2.15cqw;
+  line-height: 1.5;
+}
+
+.sheet-content p + p {
+  margin-top: 1.1em;
+}
+
+.sheet-title {
+  font-size: 4.6cqw;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.sheet-content .sheet-subtitle {
+  margin-top: 0.4em;
+  margin-bottom: 2em;
+  color: #5A5A5A;
+}
+
+/* AddWatermark: 60 pt Helvetica, gray, 30 % opacity, turned 45° counter-clockwise; on an A4 page that is about
+   10 % of the page width. */
+.sheet-watermark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  font-size: 10.1cqw;
+  color: #808080;
+  opacity: 0.3;
+  transform: translate(-50%, -50%) rotate(-45deg);
+  white-space: nowrap;
+}
+
+/* AddTextFooter: 9 pt, centered, 20 pt above the bottom edge. */
+.sheet-footer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 3.4cqw;
+  text-align: center;
+  font-size: 1.51cqw;
+}
+
+/* The one moment of motion: the stamp lands when the page comes into view. Without JavaScript, or with reduced
+   motion, the page simply shows the result. */
+@media (prefers-reduced-motion: no-preference) {
+  .js .sheet-watermark {
+    transition: transform 560ms cubic-bezier(0.2, 0.9, 0.25, 1.15), opacity 240ms ease-out;
+  }
+
+  .js .sheet-footer {
+    transition: opacity 300ms ease-out 420ms;
+  }
+
+  .js .sheet:not(.is-stamped) .sheet-watermark {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(-45deg) scale(1.35);
+  }
+
+  .js .sheet:not(.is-stamped) .sheet-footer {
+    opacity: 0;
+  }
+}
+
+/* Facts */
+
+.fact-list {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--gap);
+}
+
+.fact-list div {
+  border-top: 1px solid var(--ribbon-soft);
+  padding: 1rem 0 1.25rem;
+}
+
+.fact-list dt {
+  font-weight: 700;
+}
+
+.fact-list dd {
+  margin: 0.25rem 0 0;
+  color: var(--ink-soft);
+}
+
+/* Footer */
+
+.site-footer {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 2rem var(--gap) 3rem;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+}
+
+.site-footer p {
+  max-width: 80ch;
+}
+
+/* Narrow screens */
+
+@media (max-width: 760px) {
+  .hero,
+  .demo-grid,
+  .split-columns,
+  .fact-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hero-logo {
+    max-width: 320px;
+    margin: 0 auto;
+  }
+
+  .sheet {
+    max-width: 340px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  .code {
+    font-size: 0.82rem;
+    padding: 1rem;
+  }
+}
