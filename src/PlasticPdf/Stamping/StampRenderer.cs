@@ -130,7 +130,7 @@ internal sealed class StampRenderer(ObjectAccess objects)
 
     private static string ReplacePlaceholders(TextStamp stamp, StampContext context) =>
         stamp.Text
-            .Replace("{page}", context.PageNumber.ToString(CultureInfo.InvariantCulture))
+            .Replace("{page}", (context.PageNumber - 1 + stamp.FirstPageNumber).ToString(CultureInfo.InvariantCulture))
             .Replace("{total-pages}", context.TotalPages.ToString(CultureInfo.InvariantCulture))
             .Replace("{date}", context.Now.ToString(stamp.DateFormat, CultureInfo.InvariantCulture))
             .Replace("{time}", context.Now.ToString(stamp.TimeFormat, CultureInfo.InvariantCulture))

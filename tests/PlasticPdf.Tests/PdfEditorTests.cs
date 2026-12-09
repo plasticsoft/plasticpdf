@@ -65,6 +65,16 @@ public class PdfEditorTests
     }
 
     [Fact]
+    public void ApplyStamp_FirstPageNumber_OffsetsThePageNumber()
+    {
+        var result = Edit(TestDocuments.WithPages(2), e => e.ApplyStamp(new TextStamp("Page {page}") { FirstPageNumber = 5 }));
+
+        using var document = PdfDocument.Open(result);
+        Assert.Contains("Page 5", document.GetPage(1, TestContext.Current.CancellationToken).Text);
+        Assert.Contains("Page 6", document.GetPage(2, TestContext.Current.CancellationToken).Text);
+    }
+
+    [Fact]
     public void AddTextFooter_IsCenteredAtTheBottom()
     {
         var result = Edit(TestDocuments.WithPages(1), e => e.AddTextFooter("Footer", margin: 20));

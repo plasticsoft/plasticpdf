@@ -38,6 +38,9 @@ public sealed class TextStamp : Stamp
     /// <summary>Distance between baselines as a multiple of the font size. Default: 1.2.</summary>
     public double LineSpacing { get; set; } = 1.2;
 
+    /// <summary>The number <c>{page}</c> shows on the first page of the document; following pages count up from it. Default: 1.</summary>
+    public int FirstPageNumber { get; set; } = 1;
+
     /// <summary>Format of <c>{date}</c>. Default: <c>yyyy-MM-dd</c>.</summary>
     public string DateFormat { get; set; } = "yyyy-MM-dd";
 
