@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>PlasticPdf</RootNamespace>
+    <Description>Editing features for documents opened with PdfPig: stamps, watermarks, headers and footers, page rotation and more. Complements PdfPig, which stays the library for reading and creating PDFs.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PdfPig" />
+  </ItemGroup>
+
+</Project>

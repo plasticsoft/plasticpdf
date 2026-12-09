@@ -1,0 +1,65 @@
+namespace PlasticPdf.Stamping;
+
+/// <summary>Horizontal position of a stamp on the page.</summary>
+public enum HorizontalAlignment
+{
+    /// <summary>At the left edge.</summary>
+    Left,
+
+    /// <summary>Centered.</summary>
+    Center,
+
+    /// <summary>At the right edge.</summary>
+    Right,
+}
+
+/// <summary>Vertical position of a stamp on the page.</summary>
+public enum VerticalAlignment
+{
+    /// <summary>At the top edge.</summary>
+    Top,
+
+    /// <summary>Centered.</summary>
+    Middle,
+
+    /// <summary>At the bottom edge.</summary>
+    Bottom,
+}
+
+/// <summary>
+/// Something drawn onto existing pages, positioned relative to the page as the viewer shows it: alignment and
+/// offsets take the page's rotation and crop box into account.
+/// </summary>
+public abstract class Stamp
+{
+    private double opacity = 1;
+
+    private protected Stamp()
+    {
+    }
+
+    /// <summary>Horizontal alignment on the page. Default: <see cref="Stamping.HorizontalAlignment.Center"/>.</summary>
+    public HorizontalAlignment HorizontalAlignment { get; set; } = HorizontalAlignment.Center;
+
+    /// <summary>Vertical alignment on the page. Default: <see cref="Stamping.VerticalAlignment.Middle"/>.</summary>
+    public VerticalAlignment VerticalAlignment { get; set; } = VerticalAlignment.Middle;
+
+    /// <summary>Moves the stamp to the right (positive) or left (negative), in points.</summary>
+    public double HorizontalOffset { get; set; }
+
+    /// <summary>Moves the stamp up (positive) or down (negative), in points.</summary>
+    public double VerticalOffset { get; set; }
+
+    /// <summary>Rotation around the stamp's center in degrees, counter-clockwise.</summary>
+    public double Rotation { get; set; }
+
+    /// <summary>Opacity from 0 (invisible) to 1 (opaque). Default: 1.</summary>
+    public double Opacity
+    {
+        get => opacity;
+        set => opacity = value is >= 0 and <= 1 ? value : throw new ArgumentOutOfRangeException(nameof(value), value, "The opacity must be between 0 and 1.");
+    }
+
+    /// <summary>Draws the stamp behind the existing page content instead of on top of it.</summary>
+    public bool IsBehindContent { get; set; }
+}
