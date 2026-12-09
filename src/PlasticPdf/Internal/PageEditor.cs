@@ -1,4 +1,4 @@
-using System.IO.Compression;
+using System.Text;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Tokens;
 
@@ -104,26 +104,14 @@ internal sealed class PageEditor
             return contents;
         }
 
-        saveStateStream ??= objects.Add(CreateStream("q\n"u8.ToArray(), compress: false));
-        restoreStateStream ??= objects.Add(CreateStream("\nQ\n"u8.ToArray(), compress: false));
+        saveStateStream ??= objects.Add(CreateStream(Encoding.ASCII.GetBytes("q\n")));
+        restoreStateStream ??= objects.Add(CreateStream(Encoding.ASCII.GetBytes("\nQ\n")));
         return [saveStateStream, .. contents, restoreStateStream];
     }
 
-    internal static StreamToken CreateStream(byte[] data, bool compress = true)
-    {
-        if (!compress)
-        {
-            return new StreamToken(DictionaryToken.Empty, data);
-        }
-
-        using var output = new MemoryStream();
-        using (var zlib = new ZLibStream(output, CompressionLevel.Optimal, leaveOpen: true))
-        {
-            zlib.Write(data);
-        }
-
-        return new StreamToken(
-            new DictionaryToken(new Dictionary<NameToken, IToken> { [NameToken.Filter] = NameToken.FlateDecode }),
-            output.ToArray());
-    }
+    /// <summary>
+    /// Creates an uncompressed content stream. Stamp content is a few hundred bytes, so compressing it would gain
+    /// little (PdfPig's compressor is internal).
+    /// </summary>
+    internal static StreamToken CreateStream(byte[] data) => new(DictionaryToken.Empty, data);
 }

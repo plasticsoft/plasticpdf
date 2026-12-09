@@ -107,8 +107,15 @@ internal sealed class EditablePage
         };
     }
 
-    private IToken? GetInheritable(NameToken key) =>
-        Dictionary.TryGet(key, out var value) ? value : inherited.GetValueOrDefault(key);
+    private IToken? GetInheritable(NameToken key)
+    {
+        if (Dictionary.TryGet(key, out var value))
+        {
+            return value;
+        }
+
+        return inherited.TryGetValue(key, out var inheritedValue) ? inheritedValue : null;
+    }
 
     private PdfRectangle? ReadRectangle(IToken? token)
     {

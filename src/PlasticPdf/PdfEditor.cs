@@ -82,7 +82,11 @@ public sealed class PdfEditor
     /// <param name="pageNumbers">The 1-based page numbers; all pages when none are given.</param>
     public void ApplyStamp(Stamp stamp, params int[] pageNumbers)
     {
-        ArgumentNullException.ThrowIfNull(stamp);
+        if (stamp is null)
+        {
+            throw new ArgumentNullException(nameof(stamp));
+        }
+
         var selected = SelectPages(pageNumbers);
         var context = new StampContext(NumberOfPages, DateTimeOffset.Now, Document.Information.Title);
         foreach (var pageNumber in selected)

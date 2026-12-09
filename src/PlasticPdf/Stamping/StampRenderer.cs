@@ -130,11 +130,11 @@ internal sealed class StampRenderer(ObjectAccess objects)
 
     private static string ReplacePlaceholders(TextStamp stamp, StampContext context) =>
         stamp.Text
-            .Replace("{page}", context.PageNumber.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
-            .Replace("{total-pages}", context.TotalPages.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
-            .Replace("{date}", context.Now.ToString(stamp.DateFormat, CultureInfo.InvariantCulture), StringComparison.Ordinal)
-            .Replace("{time}", context.Now.ToString(stamp.TimeFormat, CultureInfo.InvariantCulture), StringComparison.Ordinal)
-            .Replace("{title}", context.Title ?? string.Empty, StringComparison.Ordinal);
+            .Replace("{page}", context.PageNumber.ToString(CultureInfo.InvariantCulture))
+            .Replace("{total-pages}", context.TotalPages.ToString(CultureInfo.InvariantCulture))
+            .Replace("{date}", context.Now.ToString(stamp.DateFormat, CultureInfo.InvariantCulture))
+            .Replace("{time}", context.Now.ToString(stamp.TimeFormat, CultureInfo.InvariantCulture))
+            .Replace("{title}", context.Title ?? string.Empty);
 
     private IndirectReferenceToken GetFont(Standard14Font font)
     {
