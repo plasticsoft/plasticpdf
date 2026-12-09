@@ -30,6 +30,7 @@ published as nightly `0.1.17-alpha-202612060029-d6339`).
 | Rendering options: paper size, orientation, margins, CSS media type, backgrounds, scale, viewport, JavaScript, custom CSS/JS, wait conditions (selector, JS condition, network idle, delay), timeout, grayscale, title, cookies, HTTP headers, credentials, page ranges | ✅ PlasticPdf.Chromium | `ChromiumRenderOptions`. Grayscale recolors CSS and keeps text and vectors (a CSS filter would rasterize the page). |
 | HTML headers/footers with page number, total pages, date, title, URL | ✅ PlasticPdf.Chromium | `HtmlHeader`/`HtmlFooter` (Chromium's templates). |
 | Text headers/footers (left/center/right) with first page number | ✅ PlasticPdf.Chromium | `TextHeader`/`TextFooter`, `FirstPageNumber`; drawn with PlasticPdf's stamps. |
+| Restrict what a page may load (protection against server-side request forgery) | ✅ PlasticPdf.Chromium | `RequestFilter` with `RequestFilters.NoNetwork`, `PublicInternetOnly` (IPv4 and IPv6) or `Hosts(...)`. |
 | Bookmarks from headings, tagged PDF (accessibility) | ✅ PlasticPdf.Chromium | `GenerateBookmarks`, `GenerateTaggedPdf`. |
 | Table of contents with page numbers, PDF forms from HTML inputs | 🛠 PlasticPdf.Chromium (later) | Needs element positions after layout. |
 | Razor / CSHTML / ASPX / Blazor → PDF | — | Render the view to an HTML string with ASP.NET, then HTML → PDF. |

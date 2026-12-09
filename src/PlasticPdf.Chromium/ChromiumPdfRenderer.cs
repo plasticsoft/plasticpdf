@@ -61,7 +61,7 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
             throw new ArgumentNullException(nameof(html));
         }
 
-        return RenderAsync((page, o) => LoadHtmlAsync(page, html, baseUrl, o), options, cancellationToken);
+        return RenderAsync((page, o, gate) => LoadHtmlAsync(page, html, baseUrl, o, gate), options, cancellationToken);
     }
 
     /// <summary>Renders an HTML file; relative links resolve against its folder.</summary>
@@ -97,7 +97,7 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
             throw new ArgumentException("The URL must be absolute.", nameof(url));
         }
 
-        return RenderAsync((page, o) => NavigateAsync(page, url, o), options, cancellationToken);
+        return RenderAsync((page, o, gate) => NavigateAsync(page, url, o, gate), options, cancellationToken);
     }
 
     /// <summary>Renders a web page.</summary>
@@ -249,7 +249,7 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
     // Runs the asynchronous render on the thread pool, so that blocking does not deadlock a synchronization context.
     private static byte[] Wait(Func<Task<byte[]>> render) => Task.Run(render).GetAwaiter().GetResult();
 
-    private async Task<byte[]> RenderAsync(Func<IPage, ChromiumRenderOptions, Task> load, ChromiumRenderOptions? options, CancellationToken cancellationToken)
+    private async Task<byte[]> RenderAsync(Func<IPage, ChromiumRenderOptions, RequestGate?, Task> load, ChromiumRenderOptions? options, CancellationToken cancellationToken)
     {
         // The options are copied, so that changes during a render do not affect it.
         var o = (options ?? renderOptions).Clone();
@@ -278,7 +278,8 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
                 await page.AuthenticateAsync(new Credentials { Username = credentials.UserName, Password = credentials.Password }).ConfigureAwait(false);
             }
 
-            await load(page, o).ConfigureAwait(false);
+            var gate = o.RequestFilter is { } filter ? await RequestGate.InstallAsync(page, filter).ConfigureAwait(false) : null;
+            await load(page, o, gate).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
 
             await WaitUntilReadyAsync(page, o).ConfigureAwait(false);
@@ -303,7 +304,7 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
         }
     }
 
-    private static async Task LoadHtmlAsync(IPage page, string html, string? baseUrl, ChromiumRenderOptions options)
+    private static async Task LoadHtmlAsync(IPage page, string html, string? baseUrl, ChromiumRenderOptions options, RequestGate? gate)
     {
         if (baseUrl is null)
         {
@@ -326,7 +327,7 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
         {
             var file = Path.Combine(folder, "index.html");
             File.WriteAllText(file, withBase, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-            await NavigateAsync(page, new Uri(file), options).ConfigureAwait(false);
+            await NavigateAsync(page, new Uri(file), options, gate).ConfigureAwait(false);
         }
         finally
         {
@@ -334,8 +335,10 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
         }
     }
 
-    private static async Task NavigateAsync(IPage page, Uri url, ChromiumRenderOptions options)
+    private static async Task NavigateAsync(IPage page, Uri url, ChromiumRenderOptions options, RequestGate? gate)
     {
+        gate?.Trust(url);
+
         if (options.Cookies.Count > 0 && !url.IsFile)
         {
             var cookies = options.Cookies.Select(x => new CookieParam { Name = x.Key, Value = x.Value, Url = url.AbsoluteUri }).ToArray();

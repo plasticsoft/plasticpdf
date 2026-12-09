@@ -60,8 +60,19 @@ File.WriteAllBytes("readme.pdf", await renderer.RenderMarkdownFileAsync("README.
 ```
 
 The renderer returns the PDF's bytes: open them with PdfPig to read them, or with `PdfEditor` to change them.
-Rendering untrusted HTML: turn off JavaScript (`EnableJavaScript = false`) and do not give it a local folder as
-base URL, since the page can then load local files.
+
+**Untrusted HTML.** The browser loads everything the HTML references (images, style sheets, fonts, frames), even
+with JavaScript turned off, and what it loads ends up in the PDF. HTML that users can influence, for example a name
+in an invoice template, can therefore pull internal pages or cloud metadata into the PDF (server-side request
+forgery). For such HTML:
+
+```csharp
+renderer.RenderOptions.RequestFilter = RequestFilters.NoNetwork;   // or PublicInternetOnly, or Hosts("cdn.example.com")
+renderer.RenderOptions.EnableJavaScript = false;
+```
+
+and do not give it a local folder as base URL. `NoNetwork` allows only inline resources such as data URIs;
+`PublicInternetOnly` blocks loopback, private, link-local and other non-public IPv4 and IPv6 addresses.
 
 ### How editing works
 

@@ -9,6 +9,7 @@ internal sealed class TestServer : IDisposable
 {
     private readonly HttpListener listener = new();
     private readonly Func<HttpListenerRequest, (int Status, string Body, string? Authenticate)> respond;
+    private int requestCount;
 
     public TestServer(Func<HttpListenerRequest, (int Status, string Body, string? Authenticate)> respond)
     {
@@ -21,6 +22,9 @@ internal sealed class TestServer : IDisposable
     }
 
     public string BaseUrl { get; }
+
+    /// <summary>How many requests the server has received.</summary>
+    public int RequestCount => requestCount;
 
     public void Dispose() => listener.Close();
 
@@ -38,10 +42,13 @@ internal sealed class TestServer : IDisposable
                 return;
             }
 
+            Interlocked.Increment(ref requestCount);
             var (status, body, authenticate) = respond(context.Request);
             var bytes = Encoding.UTF8.GetBytes(body);
             context.Response.StatusCode = status;
-            context.Response.ContentType = "text/html; charset=utf-8";
+            context.Response.ContentType = context.Request.Url!.AbsolutePath.EndsWith(".css", StringComparison.Ordinal)
+                ? "text/css; charset=utf-8"
+                : "text/html; charset=utf-8";
             if (authenticate is not null)
             {
                 context.Response.AddHeader("WWW-Authenticate", authenticate);
