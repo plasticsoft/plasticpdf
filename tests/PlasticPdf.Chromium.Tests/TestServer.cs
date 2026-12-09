@@ -47,7 +47,7 @@ internal sealed class TestServer : IDisposable
                 context.Response.AddHeader("WWW-Authenticate", authenticate);
             }
 
-            await context.Response.OutputStream.WriteAsync(bytes);
+            await context.Response.OutputStream.WriteAsync(bytes, 0, bytes.Length);
             context.Response.Close();
         }
     }

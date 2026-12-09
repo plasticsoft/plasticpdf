@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net;
+using System.Net.Http;
 using System.Text;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Tokens;
@@ -11,7 +12,7 @@ public sealed class ChromiumPdfRendererTests(BrowserFixture fixture) : IDisposab
     private const double PointsPerMillimeter = 72 / 25.4;
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    private readonly string folder = Directory.CreateTempSubdirectory("plasticpdf-tests-").FullName;
+    private readonly string folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "plasticpdf-tests-" + Guid.NewGuid().ToString("N"))).FullName;
 
     public void Dispose() => Directory.Delete(folder, recursive: true);
 

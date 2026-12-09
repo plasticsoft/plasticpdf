@@ -4,4 +4,10 @@
     <ProjectReference Include="../../src/PlasticPdf.Chromium/PlasticPdf.Chromium.csproj" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework'">
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+
 </Project>

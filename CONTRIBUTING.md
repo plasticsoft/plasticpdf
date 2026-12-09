@@ -33,6 +33,10 @@ dotnet build PlasticPdf.slnx
 dotnet test --solution PlasticPdf.slnx
 ```
 
-- .NET 10, nullable enabled, warnings are errors, XML documentation for public members.
+- Libraries target netstandard2.0 (.NET Framework 4.6.2+, .NET Core 3.1+), net8.0 and net10.0; nullable enabled,
+  warnings are errors, XML documentation for public members. Any .NET SDK from 10.0.400 on builds the repository.
+- Tests run on net8.0 and net10.0. The netstandard2.0 build is only exercised by the net48 tests, which are added
+  when building on Windows: run the tests on Windows before relying on .NET Framework behavior. Test code must
+  compile for net48 too (no range syntax, no APIs newer than .NET Framework).
 - Tests create their input with PdfPig's `PdfDocumentBuilder` and check results by opening them with PdfPig.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).

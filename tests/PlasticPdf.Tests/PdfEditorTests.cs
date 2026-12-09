@@ -17,7 +17,7 @@ public class PdfEditorTests
         var result = editor.Build();
 
         Assert.True(result.Length > original.Length);
-        Assert.Equal(original, result[..original.Length]);
+        Assert.Equal(original, result.Take(original.Length).ToArray());
     }
 
     [Fact]
@@ -124,7 +124,7 @@ public class PdfEditorTests
 
         using var document = PdfDocument.Open(result);
         var page = document.GetPage(1, TestContext.Current.CancellationToken);
-        Assert.Contains("DRAFT", page.Text.Replace(" ", string.Empty, StringComparison.Ordinal));
+        Assert.Contains("DRAFT", page.Text.Replace(" ", string.Empty));
 
         var resources = (UglyToad.PdfPig.Tokens.DictionaryToken)page.Dictionary.Data["Resources"];
         Assert.True(resources.ContainsKey(UglyToad.PdfPig.Tokens.NameToken.ExtGState));
