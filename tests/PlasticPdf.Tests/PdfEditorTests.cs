@@ -131,6 +131,21 @@ public class PdfEditorTests
     }
 
     [Fact]
+    public void ApplyStamp_WritesCompressedContent()
+    {
+        var result = Edit(TestDocuments.WithPages(1), e => e.AddWatermark("DRAFT"));
+
+        using var document = PdfDocument.Open(result);
+        var page = document.GetPage(1, TestContext.Current.CancellationToken);
+        var contents = (UglyToad.PdfPig.Tokens.ArrayToken)page.Dictionary.Data["Contents"];
+        var stamp = (UglyToad.PdfPig.Tokens.StreamToken)document.Structure.GetObject(
+            ((UglyToad.PdfPig.Tokens.IndirectReferenceToken)contents.Data[contents.Length - 1]).Data).Data;
+
+        Assert.Equal(UglyToad.PdfPig.Tokens.NameToken.FlateDecode, stamp.StreamDictionary.Data["Filter"]);
+        Assert.Contains("DRAFT", page.Text.Replace(" ", string.Empty));
+    }
+
+    [Fact]
     public void ApplyStamp_BehindContent_IsDrawnFirst()
     {
         var result = Edit(TestDocuments.WithPages(1), e => e.ApplyStamp(new TextStamp("Background") { IsBehindContent = true }));
