@@ -1,5 +1,7 @@
 # PlasticPdf
 
+[![CI](https://github.com/plasticsoft/plasticpdf/actions/workflows/ci.yml/badge.svg)](https://github.com/plasticsoft/plasticpdf/actions/workflows/ci.yml)
+
 Free, open-source (Apache-2.0) PDF features for .NET that [PdfPig](https://github.com/UglyToad/PdfPig) does not
 have – the ones commercial libraries sell. PlasticPdf builds on PdfPig and complements it:
 
