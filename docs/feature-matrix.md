@@ -88,8 +88,9 @@ published as nightly `0.1.17-alpha-202612060029-d6339`).
 | Feature | Where | Notes |
 |---|---|---|
 | Read fields and values | **PdfPig** | `PdfDocument.TryGetForm`. |
-| Fill text fields, check boxes, radio buttons, choices (with appearance streams) | 🛠 PlasticPdf | Incremental update. Could move upstream later. |
-| Flatten forms and annotations | 🛠 PlasticPdf | Appearance streams into page content. |
+| Fill text fields, check boxes, radio buttons, choices (with appearance streams) | ✅ PlasticPdf | `PdfEditor.SetFieldValue`, `SetCheckBox`: fully qualified names; text (multiline, comb, password, alignment, font size and color from `/DA`), list and combo boxes (export value or text), radio buttons, check boxes (appearance created when missing); background and border from `/MK`. Standard fonts for appearances; the XFA part of hybrid forms is removed. Could move upstream later. |
+| Flatten forms | ✅ PlasticPdf | `PdfEditor.FlattenForm`: visible widget appearances into the page content, widgets and form removed; missing appearances (or `NeedAppearances`) are created from the values first. |
+| Flatten other annotations (comments, stamps, ink) | 🛠 PlasticPdf | Same mechanism as for widgets. |
 | Create new fields | 🛠 PlasticPdf (later) | |
 
 ## Security and signatures

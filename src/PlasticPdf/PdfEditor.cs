@@ -1,3 +1,4 @@
+using PlasticPdf.Forms;
 using PlasticPdf.Internal;
 using PlasticPdf.Stamping;
 using UglyToad.PdfPig;
@@ -33,6 +34,7 @@ public sealed class PdfEditor
     private readonly PageEditor pageEditor;
     private readonly StampRenderer stampRenderer;
     private readonly Lazy<PdfAIdentification?> pdfA;
+    private FormEditor? formEditor;
 
     /// <summary>Starts editing a document. The document must stay open until <see cref="Build()"/> was called.</summary>
     /// <param name="document">A document opened with PdfPig.</param>
@@ -60,7 +62,7 @@ public sealed class PdfEditor
     /// <para>
     /// PDF/A (and so ZUGFeRD and Factur-X invoices) requires every font that is used to be embedded. PlasticPdf
     /// writes text with standard fonts that it cannot embed yet, so for a document whose XMP metadata claims PDF/A,
-    /// changes that write text (stamps, watermarks, headers and footers) throw an
+    /// changes that write text (stamps, watermarks, headers and footers, values of text and choice fields) throw an
     /// <see cref="InvalidOperationException"/>. Changes that keep PDF/A, such as rotating pages, are always allowed.
     /// </para>
     /// <para>
@@ -135,6 +137,40 @@ public sealed class PdfEditor
     public void AddTextFooter(string text, double margin = 20, params int[] pageNumbers) =>
         ApplyStamp(new TextStamp(text) { FontSize = 9, VerticalAlignment = VerticalAlignment.Bottom, VerticalOffset = margin }, pageNumbers);
 
+    /// <summary>
+    /// Sets the value of a form field and creates its appearance, so that every viewer shows the value.
+    /// </summary>
+    /// <param name="name">
+    /// The field's fully qualified name: the names of its parents and its own, joined by dots, for example
+    /// <c>address.city</c>. PdfPig lists the fields with <c>PdfDocument.TryGetForm</c>.
+    /// </param>
+    /// <param name="value">
+    /// For a text field the text (<c>\n</c> starts a new line in a multiline field); for a list or combo box one of its
+    /// options, by export value or displayed text; for a radio button group the name of one of its buttons; for a
+    /// check box the name of its "on" state, or <c>Off</c>.
+    /// </param>
+    /// <remarks>
+    /// Appearances are written with the standard font closest to the field's font; characters outside Windows-1252
+    /// show as <c>?</c> there, while the field's value keeps them. As that font is not embedded, text and choice fields
+    /// of PDF/A documents are refused, see <see cref="AllowPdfAViolations"/>. The XFA part of a hybrid form is removed, so that
+    /// viewers do not show its old data.
+    /// </remarks>
+    /// <exception cref="ArgumentException">There is no such field, or the value is not one of its options.</exception>
+    public void SetFieldValue(string name, string value) => Forms.SetValue(name, value);
+
+    /// <summary>Checks or clears a check box.</summary>
+    /// <param name="name">The field's fully qualified name, see <see cref="SetFieldValue"/>.</param>
+    /// <param name="isChecked">Whether the box is checked.</param>
+    /// <exception cref="ArgumentException">There is no such field, or it is not a check box.</exception>
+    public void SetCheckBox(string name, bool isChecked) => Forms.SetCheckBox(name, isChecked);
+
+    /// <summary>
+    /// Makes the form part of the page content: the appearance of every visible field is drawn onto its page, and the
+    /// fields are removed, so the values can no longer be changed.
+    /// </summary>
+    /// <remarks>Fields set in the same edit are flattened with their new values. Other annotations stay.</remarks>
+    public void FlattenForm() => Forms.Flatten();
+
     /// <summary>Writes the original document followed by the incremental update.</summary>
     /// <returns>The bytes of the edited document.</returns>
     public byte[] Build() => builder.Build();
@@ -142,6 +178,8 @@ public sealed class PdfEditor
     /// <summary>Writes the original document followed by the incremental update to a stream.</summary>
     /// <param name="output">The stream to write to.</param>
     public void Build(Stream output) => builder.Build(output);
+
+    private FormEditor Forms => formEditor ??= new FormEditor(objects, pageEditor, stampRenderer, RequirePdfAConformance);
 
     /// <summary>
     /// Refuses a change that writes text with a font that is not embedded, if the document claims PDF/A and
