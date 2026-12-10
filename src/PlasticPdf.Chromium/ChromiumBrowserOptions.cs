@@ -34,9 +34,8 @@ public sealed class ChromiumBrowserOptions
     /// do not make it reachable for others.
     /// </para>
     /// <para>
-    /// The browser loads local files from its own file system. HTML files, Markdown files, zip files and HTML with a
-    /// local base folder can only be rendered when it sees the same files, for example when it runs on the same
-    /// machine. HTML and Markdown strings, web pages and data URIs work everywhere.
+    /// Local files (HTML and Markdown files, zip files, a local base folder) work too: PlasticPdf serves them to the
+    /// browser itself instead of letting it read them from its file system.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentException">The URL is not an absolute http, https, ws or wss URL.</exception>

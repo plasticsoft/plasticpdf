@@ -5,6 +5,11 @@ using UglyToad.PdfPig;
 
 namespace PlasticPdf.Chromium.Tests;
 
+/// <summary>Runs on its own: some tests start a second browser, which can time out next to the other renders.</summary>
+[CollectionDefinition(nameof(BrowserEndpointTests), DisableParallelization = true)]
+public sealed class BrowserEndpointCollection;
+
+[Collection(nameof(BrowserEndpointTests))]
 public sealed class BrowserEndpointTests(BrowserFixture fixture)
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -29,6 +34,28 @@ public sealed class BrowserEndpointTests(BrowserFixture fixture)
         Assert.Single(browser.BrowserContexts());
         var page = await browser.NewPageAsync();
         await page.CloseAsync();
+    }
+
+    [Fact]
+    public async Task Endpoint_RendersLocalFilesThatPlasticPdfServes()
+    {
+        fixture.Require();
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "plasticpdf-tests-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, "style.css"), ".x::after{content:'Served locally'}");
+            await using var running = new BrowserHost(new ChromiumBrowserOptions());
+            var browser = await running.GetBrowserAsync(Token);
+            await using var renderer = new ChromiumPdfRenderer(new ChromiumBrowserOptions { Endpoint = new Uri(browser.WebSocketEndpoint) });
+
+            var pdf = await renderer.RenderHtmlAsync("<link rel='stylesheet' href='style.css'><p class='x'></p>", folder, cancellationToken: Token);
+
+            Assert.Contains("Served locally", Text(pdf));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [Fact]

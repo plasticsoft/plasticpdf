@@ -51,7 +51,8 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
     /// <param name="html">The HTML.</param>
     /// <param name="baseUrl">
     /// URL or local folder that relative links, images and style sheets are resolved against. Without one the page
-    /// cannot load local files.
+    /// cannot load local files. From a local folder, PlasticPdf serves the page the files in it and its subfolders,
+    /// and no others.
     /// </param>
     /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
     /// <param name="cancellationToken">Cancels the render.</param>
@@ -63,10 +64,21 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
             throw new ArgumentNullException(nameof(html));
         }
 
-        return RenderAsync((page, o, gate) => LoadHtmlAsync(page, html, baseUrl, o, gate), options, cancellationToken);
+        if (baseUrl is not null && HtmlSources.ToBaseUri(baseUrl) is { IsFile: true } folder)
+        {
+            // Served as a file of the folder, with a byte order mark, so that the browser reads it as UTF-8.
+            var content = new FolderContent(folder.LocalPath);
+            content.AddDocument(StringDocumentName, [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(html)]);
+            return RenderLocalAsync(content, StringDocumentName, options, cancellationToken);
+        }
+
+        return RenderAsync((page, o, router) => LoadHtmlAsync(page, html, baseUrl), null, options, cancellationToken);
     }
 
-    /// <summary>Renders an HTML file; relative links resolve against its folder.</summary>
+    /// <summary>
+    /// Renders an HTML file; relative links resolve against its folder. PlasticPdf serves the page the files in that
+    /// folder and its subfolders, and no others.
+    /// </summary>
     /// <param name="path">Path of the HTML file.</param>
     /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
     /// <param name="cancellationToken">Cancels the render.</param>
@@ -99,7 +111,18 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
             throw new ArgumentException("The URL must be absolute.", nameof(url));
         }
 
-        return RenderAsync((page, o, gate) => NavigateAsync(page, url, o, gate), options, cancellationToken);
+        if (url.IsFile)
+        {
+            var path = url.LocalPath;
+            if (!File.Exists(path))
+            {
+                throw new FileNotFoundException("The HTML file does not exist.", path);
+            }
+
+            return RenderLocalAsync(new FolderContent(Path.GetDirectoryName(path)!), Path.GetFileName(path), options, cancellationToken);
+        }
+
+        return RenderAsync((page, o, router) => NavigateAsync(page, url, o, router), null, options, cancellationToken);
     }
 
     /// <summary>Renders a web page.</summary>
@@ -162,21 +185,21 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
             throw new ArgumentNullException(nameof(zip));
         }
 
-        var folder = HtmlSources.ExtractZip(zip);
-        try
+        if (mainFile is null)
         {
-            var main = Path.GetFullPath(Path.Combine(folder, mainFile ?? throw new ArgumentNullException(nameof(mainFile))));
-            if (!main.StartsWith(Path.GetFullPath(folder), StringComparison.Ordinal) || !File.Exists(main))
-            {
-                throw new FileNotFoundException($"The zip file has no '{mainFile}'.", mainFile);
-            }
+            throw new ArgumentNullException(nameof(mainFile));
+        }
 
-            return await RenderUrlAsync(new Uri(main), options, cancellationToken).ConfigureAwait(false);
-        }
-        finally
+        // The entries are served from the archive; nothing is extracted.
+        var content = new ZipContent(zip);
+        var main = ZipContent.Normalize(mainFile);
+        if (!content.Contains(main))
         {
-            HtmlSources.DeleteQuietly(folder);
+            content.Dispose();
+            throw new FileNotFoundException($"The zip file has no '{mainFile}'.", mainFile);
         }
+
+        return await RenderLocalAsync(content, main, options, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Renders a web site packed into a zip file.</summary>
@@ -360,7 +383,19 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
     // Runs the asynchronous render on the thread pool, so that blocking does not deadlock a synchronization context.
     private static byte[] Wait(Func<Task<byte[]>> render) => Task.Run(render).GetAwaiter().GetResult();
 
-    private async Task<byte[]> RenderAsync(Func<IPage, ChromiumRenderOptions, RequestGate?, Task> load, ChromiumRenderOptions? options, CancellationToken cancellationToken)
+    /// <summary>The name under which an HTML string with a local base folder is served.</summary>
+    private const string StringDocumentName = "plasticpdf-document.html";
+
+    private async Task<byte[]> RenderLocalAsync(LocalContent content, string mainFile, ChromiumRenderOptions? options, CancellationToken cancellationToken)
+    {
+        using (content)
+        {
+            var url = LocalContent.UrlOf(mainFile);
+            return await RenderAsync((page, o, router) => NavigateAsync(page, url, o, router), content, options, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<byte[]> RenderAsync(Func<IPage, ChromiumRenderOptions, RequestRouter?, Task> load, LocalContent? content, ChromiumRenderOptions? options, CancellationToken cancellationToken)
     {
         // The options are copied, so that changes during a render do not affect it.
         var o = (options ?? renderOptions).Clone();
@@ -369,7 +404,7 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
         try
         {
             var page = await context.NewPageAsync().ConfigureAwait(false);
-            return await RenderPageAsync(page, load, o, cancellationToken).ConfigureAwait(false);
+            return await RenderPageAsync(page, load, content, o, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -377,7 +412,7 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
         }
     }
 
-    private static async Task<byte[]> RenderPageAsync(IPage page, Func<IPage, ChromiumRenderOptions, RequestGate?, Task> load, ChromiumRenderOptions o, CancellationToken cancellationToken)
+    private static async Task<byte[]> RenderPageAsync(IPage page, Func<IPage, ChromiumRenderOptions, RequestRouter?, Task> load, LocalContent? content, ChromiumRenderOptions o, CancellationToken cancellationToken)
     {
         try
         {
@@ -402,8 +437,8 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
                 await page.AuthenticateAsync(new Credentials { Username = credentials.UserName, Password = credentials.Password }).ConfigureAwait(false);
             }
 
-            var gate = o.RequestFilter is { } filter ? await RequestGate.InstallAsync(page, filter).ConfigureAwait(false) : null;
-            await load(page, o, gate).ConfigureAwait(false);
+            var router = await RequestRouter.InstallAsync(page, o.RequestFilter, content).ConfigureAwait(false);
+            await load(page, o, router).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
 
             await WaitUntilReadyAsync(page, o).ConfigureAwait(false);
@@ -440,49 +475,26 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
         }
     }
 
-    private static async Task LoadHtmlAsync(IPage page, string html, string? baseUrl, ChromiumRenderOptions options, RequestGate? gate)
+    private static async Task LoadHtmlAsync(IPage page, string html, string? baseUrl)
     {
-        if (baseUrl is null)
-        {
-            await page.SetContentAsync(html, new SetContentOptions { WaitUntil = [WaitUntilNavigation.Load] }).ConfigureAwait(false);
-            return;
-        }
-
-        var baseUri = HtmlSources.ToBaseUri(baseUrl);
-        var withBase = HtmlSources.InjectBase(html, baseUri);
-        if (!baseUri.IsFile)
-        {
-            await page.SetContentAsync(withBase, new SetContentOptions { WaitUntil = [WaitUntilNavigation.Load] }).ConfigureAwait(false);
-            return;
-        }
-
-        // A page from SetContent may not load local files, a file page may. The HTML is written to a temporary
-        // folder and loads its resources from the base folder through the base element.
-        var folder = HtmlSources.CreateTemporaryFolder();
-        try
-        {
-            var file = Path.Combine(folder, "index.html");
-            File.WriteAllText(file, withBase, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-            await NavigateAsync(page, new Uri(file), options, gate).ConfigureAwait(false);
-        }
-        finally
-        {
-            HtmlSources.DeleteQuietly(folder);
-        }
+        // Local base folders are served by RenderLocalAsync; a web address becomes the page's base element.
+        var content = baseUrl is null ? html : HtmlSources.InjectBase(html, HtmlSources.ToBaseUri(baseUrl));
+        await page.SetContentAsync(content, new SetContentOptions { WaitUntil = [WaitUntilNavigation.Load] }).ConfigureAwait(false);
     }
 
-    private static async Task NavigateAsync(IPage page, Uri url, ChromiumRenderOptions options, RequestGate? gate)
+    private static async Task NavigateAsync(IPage page, Uri url, ChromiumRenderOptions options, RequestRouter? router)
     {
-        gate?.Trust(url);
+        router?.Trust(url);
+        var isLocal = LocalContent.IsLocal(url);
 
-        if (options.Cookies.Count > 0 && !url.IsFile)
+        if (options.Cookies.Count > 0 && !isLocal)
         {
             var cookies = options.Cookies.Select(x => new CookieParam { Name = x.Key, Value = x.Value, Url = url.AbsoluteUri }).ToArray();
             await page.SetCookieAsync(cookies).ConfigureAwait(false);
         }
 
         var response = await page.GoToAsync(url.AbsoluteUri, new NavigationOptions { WaitUntil = [WaitUntilNavigation.Load] }).ConfigureAwait(false);
-        if (response is { Ok: false } && !url.IsFile)
+        if (response is { Ok: false } && !isLocal)
         {
             throw new HttpRequestException($"Loading {url} failed with status {(int)response.Status} ({response.StatusText}).");
         }
