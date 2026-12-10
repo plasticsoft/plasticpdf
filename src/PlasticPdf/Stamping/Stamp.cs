@@ -1,3 +1,5 @@
+using UglyToad.PdfPig.Core;
+
 namespace PlasticPdf.Stamping;
 
 /// <summary>Horizontal position of a stamp on the page.</summary>
@@ -27,8 +29,9 @@ public enum VerticalAlignment
 }
 
 /// <summary>
-/// Something drawn onto existing pages, positioned relative to the page as the viewer shows it: alignment and
-/// offsets take the page's rotation and crop box into account.
+/// Something drawn onto existing pages, positioned relative to the page as the viewer shows it (alignment and
+/// offsets take the page's rotation and crop box into account), or relative to an <see cref="Area"/> of the page,
+/// such as a word PdfPig found.
 /// </summary>
 public abstract class Stamp
 {
@@ -38,10 +41,14 @@ public abstract class Stamp
     {
     }
 
-    /// <summary>Horizontal alignment on the page. Default: <see cref="Stamping.HorizontalAlignment.Center"/>.</summary>
+    /// <summary>
+    /// Horizontal alignment on the page or in the <see cref="Area"/>. Default: <see cref="Stamping.HorizontalAlignment.Center"/>.
+    /// </summary>
     public HorizontalAlignment HorizontalAlignment { get; set; } = HorizontalAlignment.Center;
 
-    /// <summary>Vertical alignment on the page. Default: <see cref="Stamping.VerticalAlignment.Middle"/>.</summary>
+    /// <summary>
+    /// Vertical alignment on the page or in the <see cref="Area"/>. Default: <see cref="Stamping.VerticalAlignment.Middle"/>.
+    /// </summary>
     public VerticalAlignment VerticalAlignment { get; set; } = VerticalAlignment.Middle;
 
     /// <summary>Moves the stamp to the right (positive) or left (negative), in points.</summary>
@@ -49,6 +56,24 @@ public abstract class Stamp
 
     /// <summary>Moves the stamp up (positive) or down (negative), in points.</summary>
     public double VerticalOffset { get; set; }
+
+    /// <summary>
+    /// The part of the page the stamp is aligned in, instead of the whole page; <c>null</c> for the whole page.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The coordinates are those PdfPig gives letters, words and images: points, with the origin at the bottom left
+    /// of the page as the viewer shows it. So a stamp can be put onto or next to text PdfPig found, for example
+    /// <c>Area = word.BoundingBox</c> with <see cref="HorizontalAlignment"/> <see cref="Stamping.HorizontalAlignment.Center"/>.
+    /// A rectangle without width and height is a point: the alignment says which side or corner of the stamp is put
+    /// there.
+    /// </para>
+    /// <para>
+    /// A rotated rectangle, such as a word in rotated text, rotates the stamp with it; alignment and offsets then
+    /// follow its sides. The stamp's own <see cref="Rotation"/> is added.
+    /// </para>
+    /// </remarks>
+    public PdfRectangle? Area { get; set; }
 
     /// <summary>Rotation around the stamp's center in degrees, counter-clockwise.</summary>
     public double Rotation { get; set; }
