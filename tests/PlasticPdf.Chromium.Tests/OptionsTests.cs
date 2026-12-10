@@ -42,17 +42,58 @@ public class OptionsTests
         Assert.StartsWith(expectedStart, HtmlSources.InjectBase(html, new Uri("https://example.com/a/")));
 
     [Fact]
-    public void ExtractZip_RejectsEntriesOutsideTheFolder()
+    public void FolderContent_ServesTheFilesOfTheFolderAndNoOthers()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "plasticpdf-tests-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            var site = root.CreateSubdirectory("site");
+            site.CreateSubdirectory("css");
+            File.WriteAllText(Path.Combine(site.FullName, "css", "my style.css"), "inside");
+            File.WriteAllText(Path.Combine(root.FullName, "secret.txt"), "outside");
+            using var content = new FolderContent(site.FullName);
+
+            Assert.True(content.TryRead(LocalContent.UrlOf("css/my style.css"), out var data));
+            Assert.Equal("inside", System.Text.Encoding.UTF8.GetString(data));
+            Assert.False(content.TryRead(new Uri(LocalContent.Origin, "..%2fsecret.txt"), out _));
+            Assert.False(content.TryRead(new Uri(LocalContent.Origin, "css/..%2f..%2fsecret.txt"), out _));
+            Assert.False(content.TryRead(new Uri("https://example.com/css/my%20style.css"), out _));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ZipContent_ServesEntriesWithoutExtractingThem()
     {
         using var buffer = new MemoryStream();
         using (var zip = new System.IO.Compression.ZipArchive(buffer, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
         {
+            using (var writer = new StreamWriter(zip.CreateEntry("./site/index.html").Open()))
+            {
+                writer.Write("<p>zipped</p>");
+            }
+
             zip.CreateEntry("../evil.html");
         }
 
         buffer.Position = 0;
-        Assert.Throws<InvalidDataException>(() => HtmlSources.ExtractZip(buffer));
+        using var content = new ZipContent(buffer);
+
+        Assert.True(content.Contains("site/index.html"));
+        Assert.True(content.TryRead(LocalContent.UrlOf("site/index.html"), out var data));
+        Assert.Equal("<p>zipped</p>", System.Text.Encoding.UTF8.GetString(data));
+        Assert.False(content.TryRead(LocalContent.UrlOf("evil.html"), out _));
     }
+
+    [Theory]
+    [InlineData("style.css", "text/css")]
+    [InlineData("font.WOFF2", "font/woff2")]
+    [InlineData("data.bin", "application/octet-stream")]
+    public void ContentTypeOf_KnowsTheTypesBrowsersCheck(string path, string expected) =>
+        Assert.Equal(expected, LocalContent.ContentTypeOf(path));
 
     [Fact]
     public void HeaderTemplate_ReplacesPlaceholders()

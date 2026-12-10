@@ -20,7 +20,8 @@ public static class RequestFilters
 
     /// <summary>
     /// Allows no network or file access at all, only <c>data:</c>, <c>blob:</c> and <c>about:</c> URLs. The safest
-    /// choice for untrusted HTML; resources must then be embedded, for example as data URIs.
+    /// choice for untrusted HTML; resources must then be embedded, for example as data URIs. Local files PlasticPdf
+    /// serves the page (from the folder of the render or its zip file) stay available.
     /// </summary>
     public static Func<Uri, bool> NoNetwork { get; } = IsInline;
 

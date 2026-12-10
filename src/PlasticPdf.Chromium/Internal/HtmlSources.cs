@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Net;
 using System.Reflection;
 using System.Text;
@@ -86,55 +85,6 @@ internal static class HtmlSources
         }
 
         return output.ToString();
-    }
-
-    /// <summary>Extracts a zip file into a new temporary folder and returns the folder.</summary>
-    public static string ExtractZip(Stream zip)
-    {
-        var folder = CreateTemporaryFolder();
-        var root = Path.GetFullPath(folder) + Path.DirectorySeparatorChar;
-        using var archive = new ZipArchive(zip, ZipArchiveMode.Read, leaveOpen: true);
-        foreach (var entry in archive.Entries)
-        {
-            var target = Path.GetFullPath(Path.Combine(folder, entry.FullName));
-            if (!target.StartsWith(root, StringComparison.Ordinal))
-            {
-                throw new InvalidDataException($"The zip entry '{entry.FullName}' points outside the archive.");
-            }
-
-            if (entry.FullName.EndsWith("/", StringComparison.Ordinal) || entry.FullName.EndsWith("\\", StringComparison.Ordinal))
-            {
-                Directory.CreateDirectory(target);
-                continue;
-            }
-
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            entry.ExtractToFile(target, overwrite: true);
-        }
-
-        return folder;
-    }
-
-    public static string CreateTemporaryFolder()
-    {
-        var folder = Path.Combine(Path.GetTempPath(), "plasticpdf-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(folder);
-        return folder;
-    }
-
-    public static void DeleteQuietly(string folder)
-    {
-        try
-        {
-            Directory.Delete(folder, recursive: true);
-        }
-        catch (IOException)
-        {
-            // The browser may still hold a file; the temporary folder is cleaned up by the system later.
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
     }
 
     private static string? FirstHeading(string markdown)

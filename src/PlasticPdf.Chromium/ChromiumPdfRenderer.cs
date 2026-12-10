@@ -13,9 +13,11 @@ namespace PlasticPdf.Chromium;
 /// downloadable <c>chrome-headless-shell</c>).
 /// </summary>
 /// <remarks>
-/// The browser is started on the first render and shared by all renders of this instance; renders may run
-/// concurrently. Dispose the renderer to close the browser. The result is the bytes of the PDF: open it with
-/// PdfPig to read it, or with PlasticPdf's <see cref="PdfEditor"/> to change it.
+/// The browser is started (or connected to, see <see cref="ChromiumBrowserOptions.Endpoint"/>) on the first render
+/// and shared by all renders of this instance; renders may run concurrently. Every render gets its own browser
+/// context, so renders do not share cookies, storage or cache. Dispose the renderer to close the browser. The result
+/// is the bytes of the PDF, or the PDF written to a stream: open it with PdfPig to read it, or with PlasticPdf's
+/// <see cref="PdfEditor"/> to change it.
 /// </remarks>
 /// <example>
 /// <code>
@@ -49,7 +51,8 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
     /// <param name="html">The HTML.</param>
     /// <param name="baseUrl">
     /// URL or local folder that relative links, images and style sheets are resolved against. Without one the page
-    /// cannot load local files.
+    /// cannot load local files. From a local folder, PlasticPdf serves the page the files in it and its subfolders,
+    /// and no others.
     /// </param>
     /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
     /// <param name="cancellationToken">Cancels the render.</param>
@@ -61,10 +64,21 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
             throw new ArgumentNullException(nameof(html));
         }
 
-        return RenderAsync((page, o, gate) => LoadHtmlAsync(page, html, baseUrl, o, gate), options, cancellationToken);
+        if (baseUrl is not null && HtmlSources.ToBaseUri(baseUrl) is { IsFile: true } folder)
+        {
+            // Served as a file of the folder, with a byte order mark, so that the browser reads it as UTF-8.
+            var content = new FolderContent(folder.LocalPath);
+            content.AddDocument(StringDocumentName, [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(html)]);
+            return RenderLocalAsync(content, StringDocumentName, options, cancellationToken);
+        }
+
+        return RenderAsync((page, o, router) => LoadHtmlAsync(page, html, baseUrl), null, options, cancellationToken);
     }
 
-    /// <summary>Renders an HTML file; relative links resolve against its folder.</summary>
+    /// <summary>
+    /// Renders an HTML file; relative links resolve against its folder. PlasticPdf serves the page the files in that
+    /// folder and its subfolders, and no others.
+    /// </summary>
     /// <param name="path">Path of the HTML file.</param>
     /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
     /// <param name="cancellationToken">Cancels the render.</param>
@@ -97,7 +111,18 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
             throw new ArgumentException("The URL must be absolute.", nameof(url));
         }
 
-        return RenderAsync((page, o, gate) => NavigateAsync(page, url, o, gate), options, cancellationToken);
+        if (url.IsFile)
+        {
+            var path = url.LocalPath;
+            if (!File.Exists(path))
+            {
+                throw new FileNotFoundException("The HTML file does not exist.", path);
+            }
+
+            return RenderLocalAsync(new FolderContent(Path.GetDirectoryName(path)!), Path.GetFileName(path), options, cancellationToken);
+        }
+
+        return RenderAsync((page, o, router) => NavigateAsync(page, url, o, router), null, options, cancellationToken);
     }
 
     /// <summary>Renders a web page.</summary>
@@ -160,21 +185,21 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
             throw new ArgumentNullException(nameof(zip));
         }
 
-        var folder = HtmlSources.ExtractZip(zip);
-        try
+        if (mainFile is null)
         {
-            var main = Path.GetFullPath(Path.Combine(folder, mainFile ?? throw new ArgumentNullException(nameof(mainFile))));
-            if (!main.StartsWith(Path.GetFullPath(folder), StringComparison.Ordinal) || !File.Exists(main))
-            {
-                throw new FileNotFoundException($"The zip file has no '{mainFile}'.", mainFile);
-            }
+            throw new ArgumentNullException(nameof(mainFile));
+        }
 
-            return await RenderUrlAsync(new Uri(main), options, cancellationToken).ConfigureAwait(false);
-        }
-        finally
+        // The entries are served from the archive; nothing is extracted.
+        var content = new ZipContent(zip);
+        var main = ZipContent.Normalize(mainFile);
+        if (!content.Contains(main))
         {
-            HtmlSources.DeleteQuietly(folder);
+            content.Dispose();
+            throw new FileNotFoundException($"The zip file has no '{mainFile}'.", mainFile);
         }
+
+        return await RenderLocalAsync(content, main, options, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Renders a web site packed into a zip file.</summary>
@@ -189,7 +214,94 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
         return await RenderZipAsync(zip, mainFile, options, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Renders an HTML string; blocking version of <see cref="RenderHtmlAsync"/>.</summary>
+    /// <summary>Renders an HTML string into a stream.</summary>
+    /// <param name="html">The HTML.</param>
+    /// <param name="output">The stream the PDF is written to; it is left open.</param>
+    /// <param name="baseUrl">URL or local folder that relative links, images and style sheets are resolved against.</param>
+    /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
+    /// <param name="cancellationToken">Cancels the render.</param>
+    /// <returns>A task that completes when the PDF is written.</returns>
+    public Task RenderHtmlAsync(string html, Stream output, string? baseUrl = null, ChromiumRenderOptions? options = null, CancellationToken cancellationToken = default) =>
+        RenderToAsync(output, () => RenderHtmlAsync(html, baseUrl, options, cancellationToken), cancellationToken);
+
+    /// <summary>Renders an HTML file into a stream; relative links resolve against its folder.</summary>
+    /// <param name="path">Path of the HTML file.</param>
+    /// <param name="output">The stream the PDF is written to; it is left open.</param>
+    /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
+    /// <param name="cancellationToken">Cancels the render.</param>
+    /// <returns>A task that completes when the PDF is written.</returns>
+    public Task RenderHtmlFileAsync(string path, Stream output, ChromiumRenderOptions? options = null, CancellationToken cancellationToken = default) =>
+        RenderToAsync(output, () => RenderHtmlFileAsync(path, options, cancellationToken), cancellationToken);
+
+    /// <summary>Renders a web page into a stream.</summary>
+    /// <param name="url">An http, https or file URL.</param>
+    /// <param name="output">The stream the PDF is written to; it is left open.</param>
+    /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
+    /// <param name="cancellationToken">Cancels the render.</param>
+    /// <returns>A task that completes when the PDF is written.</returns>
+    public Task RenderUrlAsync(Uri url, Stream output, ChromiumRenderOptions? options = null, CancellationToken cancellationToken = default) =>
+        RenderToAsync(output, () => RenderUrlAsync(url, options, cancellationToken), cancellationToken);
+
+    /// <summary>Renders a web page into a stream.</summary>
+    /// <param name="url">An http, https or file URL.</param>
+    /// <param name="output">The stream the PDF is written to; it is left open.</param>
+    /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
+    /// <param name="cancellationToken">Cancels the render.</param>
+    /// <returns>A task that completes when the PDF is written.</returns>
+    public Task RenderUrlAsync(string url, Stream output, ChromiumRenderOptions? options = null, CancellationToken cancellationToken = default) =>
+        RenderToAsync(output, () => RenderUrlAsync(url, options, cancellationToken), cancellationToken);
+
+    /// <summary>Renders Markdown into a stream, like <see cref="RenderMarkdownAsync(string, string?, ChromiumRenderOptions?, CancellationToken)"/>.</summary>
+    /// <param name="markdown">The Markdown.</param>
+    /// <param name="output">The stream the PDF is written to; it is left open.</param>
+    /// <param name="baseUrl">URL or local folder that relative links and images are resolved against.</param>
+    /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
+    /// <param name="cancellationToken">Cancels the render.</param>
+    /// <returns>A task that completes when the PDF is written.</returns>
+    public Task RenderMarkdownAsync(string markdown, Stream output, string? baseUrl = null, ChromiumRenderOptions? options = null, CancellationToken cancellationToken = default) =>
+        RenderToAsync(output, () => RenderMarkdownAsync(markdown, baseUrl, options, cancellationToken), cancellationToken);
+
+    /// <summary>Renders a Markdown file into a stream; relative links resolve against its folder.</summary>
+    /// <param name="path">Path of the Markdown file.</param>
+    /// <param name="output">The stream the PDF is written to; it is left open.</param>
+    /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
+    /// <param name="cancellationToken">Cancels the render.</param>
+    /// <returns>A task that completes when the PDF is written.</returns>
+    public Task RenderMarkdownFileAsync(string path, Stream output, ChromiumRenderOptions? options = null, CancellationToken cancellationToken = default) =>
+        RenderToAsync(output, () => RenderMarkdownFileAsync(path, options, cancellationToken), cancellationToken);
+
+    /// <summary>Renders XML transformed to HTML by an XSLT style sheet into a stream.</summary>
+    /// <param name="xml">The XML document.</param>
+    /// <param name="xslt">The XSLT style sheet producing HTML.</param>
+    /// <param name="output">The stream the PDF is written to; it is left open.</param>
+    /// <param name="baseUrl">URL or local folder that relative links in the result are resolved against.</param>
+    /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
+    /// <param name="cancellationToken">Cancels the render.</param>
+    /// <returns>A task that completes when the PDF is written.</returns>
+    public Task RenderXmlAsync(string xml, string xslt, Stream output, string? baseUrl = null, ChromiumRenderOptions? options = null, CancellationToken cancellationToken = default) =>
+        RenderToAsync(output, () => RenderXmlAsync(xml, xslt, baseUrl, options, cancellationToken), cancellationToken);
+
+    /// <summary>Renders a web site packed into a zip file into a stream.</summary>
+    /// <param name="zip">The zip file.</param>
+    /// <param name="output">The stream the PDF is written to; it is left open.</param>
+    /// <param name="mainFile">Path of the HTML file to render inside the zip, for example <c>index.html</c>.</param>
+    /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
+    /// <param name="cancellationToken">Cancels the render.</param>
+    /// <returns>A task that completes when the PDF is written.</returns>
+    public Task RenderZipAsync(Stream zip, Stream output, string mainFile = "index.html", ChromiumRenderOptions? options = null, CancellationToken cancellationToken = default) =>
+        RenderToAsync(output, () => RenderZipAsync(zip, mainFile, options, cancellationToken), cancellationToken);
+
+    /// <summary>Renders a web site packed into a zip file into a stream.</summary>
+    /// <param name="zipPath">Path of the zip file.</param>
+    /// <param name="output">The stream the PDF is written to; it is left open.</param>
+    /// <param name="mainFile">Path of the HTML file to render inside the zip, for example <c>index.html</c>.</param>
+    /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
+    /// <param name="cancellationToken">Cancels the render.</param>
+    /// <returns>A task that completes when the PDF is written.</returns>
+    public Task RenderZipAsync(string zipPath, Stream output, string mainFile = "index.html", ChromiumRenderOptions? options = null, CancellationToken cancellationToken = default) =>
+        RenderToAsync(output, () => RenderZipAsync(zipPath, mainFile, options, cancellationToken), cancellationToken);
+
+    /// <summary>Renders an HTML string; blocking version of <see cref="RenderHtmlAsync(string, string?, ChromiumRenderOptions?, CancellationToken)"/>.</summary>
     /// <param name="html">The HTML.</param>
     /// <param name="baseUrl">URL or local folder that relative links are resolved against.</param>
     /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
@@ -197,7 +309,7 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
     public byte[] RenderHtml(string html, string? baseUrl = null, ChromiumRenderOptions? options = null) =>
         Wait(() => RenderHtmlAsync(html, baseUrl, options));
 
-    /// <summary>Renders an HTML file; blocking version of <see cref="RenderHtmlFileAsync"/>.</summary>
+    /// <summary>Renders an HTML file; blocking version of <see cref="RenderHtmlFileAsync(string, ChromiumRenderOptions?, CancellationToken)"/>.</summary>
     /// <param name="path">Path of the HTML file.</param>
     /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
     /// <returns>The PDF.</returns>
@@ -209,7 +321,7 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
     /// <returns>The PDF.</returns>
     public byte[] RenderUrl(string url, ChromiumRenderOptions? options = null) => Wait(() => RenderUrlAsync(url, options));
 
-    /// <summary>Renders Markdown; blocking version of <see cref="RenderMarkdownAsync"/>.</summary>
+    /// <summary>Renders Markdown; blocking version of <see cref="RenderMarkdownAsync(string, string?, ChromiumRenderOptions?, CancellationToken)"/>.</summary>
     /// <param name="markdown">The Markdown.</param>
     /// <param name="baseUrl">URL or local folder that relative links are resolved against.</param>
     /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
@@ -217,13 +329,13 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
     public byte[] RenderMarkdown(string markdown, string? baseUrl = null, ChromiumRenderOptions? options = null) =>
         Wait(() => RenderMarkdownAsync(markdown, baseUrl, options));
 
-    /// <summary>Renders a Markdown file; blocking version of <see cref="RenderMarkdownFileAsync"/>.</summary>
+    /// <summary>Renders a Markdown file; blocking version of <see cref="RenderMarkdownFileAsync(string, ChromiumRenderOptions?, CancellationToken)"/>.</summary>
     /// <param name="path">Path of the Markdown file.</param>
     /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
     /// <returns>The PDF.</returns>
     public byte[] RenderMarkdownFile(string path, ChromiumRenderOptions? options = null) => Wait(() => RenderMarkdownFileAsync(path, options));
 
-    /// <summary>Renders XML with XSLT; blocking version of <see cref="RenderXmlAsync"/>.</summary>
+    /// <summary>Renders XML with XSLT; blocking version of <see cref="RenderXmlAsync(string, string, string?, ChromiumRenderOptions?, CancellationToken)"/>.</summary>
     /// <param name="xml">The XML document.</param>
     /// <param name="xslt">The XSLT style sheet producing HTML.</param>
     /// <param name="baseUrl">URL or local folder that relative links are resolved against.</param>
@@ -246,15 +358,62 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
     /// <summary>Closes the browser.</summary>
     public void Dispose() => Task.Run(() => host.DisposeAsync().AsTask()).GetAwaiter().GetResult();
 
+    // Checks the stream before the render starts; the render's own argument checks still throw right away.
+    private static Task RenderToAsync(Stream output, Func<Task<byte[]>> render, CancellationToken cancellationToken)
+    {
+        if (output is null)
+        {
+            throw new ArgumentNullException(nameof(output));
+        }
+
+        if (!output.CanWrite)
+        {
+            throw new ArgumentException("The stream must be writable.", nameof(output));
+        }
+
+        return WriteAsync(render(), output, cancellationToken);
+
+        static async Task WriteAsync(Task<byte[]> rendering, Stream output, CancellationToken cancellationToken)
+        {
+            var pdf = await rendering.ConfigureAwait(false);
+            await output.WriteAsync(pdf, 0, pdf.Length, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     // Runs the asynchronous render on the thread pool, so that blocking does not deadlock a synchronization context.
     private static byte[] Wait(Func<Task<byte[]>> render) => Task.Run(render).GetAwaiter().GetResult();
 
-    private async Task<byte[]> RenderAsync(Func<IPage, ChromiumRenderOptions, RequestGate?, Task> load, ChromiumRenderOptions? options, CancellationToken cancellationToken)
+    /// <summary>The name under which an HTML string with a local base folder is served.</summary>
+    private const string StringDocumentName = "plasticpdf-document.html";
+
+    private async Task<byte[]> RenderLocalAsync(LocalContent content, string mainFile, ChromiumRenderOptions? options, CancellationToken cancellationToken)
+    {
+        using (content)
+        {
+            var url = LocalContent.UrlOf(mainFile);
+            return await RenderAsync((page, o, router) => NavigateAsync(page, url, o, router), content, options, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<byte[]> RenderAsync(Func<IPage, ChromiumRenderOptions, RequestRouter?, Task> load, LocalContent? content, ChromiumRenderOptions? options, CancellationToken cancellationToken)
     {
         // The options are copied, so that changes during a render do not affect it.
         var o = (options ?? renderOptions).Clone();
         var browser = await host.GetBrowserAsync(cancellationToken).ConfigureAwait(false);
-        var page = await browser.NewPageAsync().ConfigureAwait(false);
+        var context = await browser.CreateBrowserContextAsync().ConfigureAwait(false);
+        try
+        {
+            var page = await context.NewPageAsync().ConfigureAwait(false);
+            return await RenderPageAsync(page, load, content, o, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            await CloseQuietlyAsync(context).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<byte[]> RenderPageAsync(IPage page, Func<IPage, ChromiumRenderOptions, RequestRouter?, Task> load, LocalContent? content, ChromiumRenderOptions o, CancellationToken cancellationToken)
+    {
         try
         {
             // Cancelling closes the page, which ends whatever the page is waiting for.
@@ -278,8 +437,8 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
                 await page.AuthenticateAsync(new Credentials { Username = credentials.UserName, Password = credentials.Password }).ConfigureAwait(false);
             }
 
-            var gate = o.RequestFilter is { } filter ? await RequestGate.InstallAsync(page, filter).ConfigureAwait(false) : null;
-            await load(page, o, gate).ConfigureAwait(false);
+            var router = await RequestRouter.InstallAsync(page, o.RequestFilter, content).ConfigureAwait(false);
+            await load(page, o, router).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
 
             await WaitUntilReadyAsync(page, o).ConfigureAwait(false);
@@ -304,49 +463,38 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
         }
     }
 
-    private static async Task LoadHtmlAsync(IPage page, string html, string? baseUrl, ChromiumRenderOptions options, RequestGate? gate)
+    private static async Task CloseQuietlyAsync(IBrowserContext context)
     {
-        if (baseUrl is null)
-        {
-            await page.SetContentAsync(html, new SetContentOptions { WaitUntil = [WaitUntilNavigation.Load] }).ConfigureAwait(false);
-            return;
-        }
-
-        var baseUri = HtmlSources.ToBaseUri(baseUrl);
-        var withBase = HtmlSources.InjectBase(html, baseUri);
-        if (!baseUri.IsFile)
-        {
-            await page.SetContentAsync(withBase, new SetContentOptions { WaitUntil = [WaitUntilNavigation.Load] }).ConfigureAwait(false);
-            return;
-        }
-
-        // A page from SetContent may not load local files, a file page may. The HTML is written to a temporary
-        // folder and loads its resources from the base folder through the base element.
-        var folder = HtmlSources.CreateTemporaryFolder();
         try
         {
-            var file = Path.Combine(folder, "index.html");
-            File.WriteAllText(file, withBase, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-            await NavigateAsync(page, new Uri(file), options, gate).ConfigureAwait(false);
+            await context.CloseAsync().ConfigureAwait(false);
         }
-        finally
+        catch (PuppeteerException)
         {
-            HtmlSources.DeleteQuietly(folder);
+            // The browser is gone or closing: there is nothing left to clean up.
         }
     }
 
-    private static async Task NavigateAsync(IPage page, Uri url, ChromiumRenderOptions options, RequestGate? gate)
+    private static async Task LoadHtmlAsync(IPage page, string html, string? baseUrl)
     {
-        gate?.Trust(url);
+        // Local base folders are served by RenderLocalAsync; a web address becomes the page's base element.
+        var content = baseUrl is null ? html : HtmlSources.InjectBase(html, HtmlSources.ToBaseUri(baseUrl));
+        await page.SetContentAsync(content, new SetContentOptions { WaitUntil = [WaitUntilNavigation.Load] }).ConfigureAwait(false);
+    }
 
-        if (options.Cookies.Count > 0 && !url.IsFile)
+    private static async Task NavigateAsync(IPage page, Uri url, ChromiumRenderOptions options, RequestRouter? router)
+    {
+        router?.Trust(url);
+        var isLocal = LocalContent.IsLocal(url);
+
+        if (options.Cookies.Count > 0 && !isLocal)
         {
             var cookies = options.Cookies.Select(x => new CookieParam { Name = x.Key, Value = x.Value, Url = url.AbsoluteUri }).ToArray();
             await page.SetCookieAsync(cookies).ConfigureAwait(false);
         }
 
         var response = await page.GoToAsync(url.AbsoluteUri, new NavigationOptions { WaitUntil = [WaitUntilNavigation.Load] }).ConfigureAwait(false);
-        if (response is { Ok: false } && !url.IsFile)
+        if (response is { Ok: false } && !isLocal)
         {
             throw new HttpRequestException($"Loading {url} failed with status {(int)response.Status} ({response.StatusText}).");
         }

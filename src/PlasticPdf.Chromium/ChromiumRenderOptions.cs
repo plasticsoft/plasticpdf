@@ -88,6 +88,8 @@ public sealed class ChromiumRenderOptions
     /// Set a filter whenever the HTML is not fully trusted, because the browser loads what the HTML references even
     /// with JavaScript turned off, including internal addresses; see <see cref="RequestFilters"/>. WebSocket
     /// connections of scripts are not filtered, so also turn off <see cref="EnableJavaScript"/> for untrusted HTML.
+    /// Local files that PlasticPdf serves the page (from the folder of an HTML file, a local base folder or a zip
+    /// file) are not filtered; they are limited to that folder or zip file.
     /// </remarks>
     public Func<Uri, bool>? RequestFilter { get; set; }
 
