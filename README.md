@@ -26,6 +26,7 @@ The name came up in [PdfPig discussion #1451](https://github.com/UglyToad/PdfPig
 using PlasticPdf;
 using PlasticPdf.Stamping;
 using UglyToad.PdfPig;
+using UglyToad.PdfPig.Graphics.Colors;
 
 using var document = PdfDocument.Open("report.pdf");   // PdfPig
 var editor = new PdfEditor(document);                  // PlasticPdf
@@ -42,6 +43,16 @@ editor.ApplyStamp(new TextStamp("Approved {date}")
     Rotation = 10,
 });
 editor.RotatePages(90, 3);
+
+// Stamps can also be placed where PdfPig found something, in PdfPig's coordinates.
+var total = document.GetPage(1).GetWords().First(w => w.Text == "Total:");
+editor.ApplyStamp(new TextStamp("PAID")
+{
+    Area = total.BoundingBox,
+    HorizontalAlignment = HorizontalAlignment.Left,
+    HorizontalOffset = -60,
+    Color = new RGBColor(0.8, 0, 0),
+}, 1);
 
 File.WriteAllBytes("report-stamped.pdf", editor.Build());
 ```

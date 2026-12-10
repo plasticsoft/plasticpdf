@@ -55,6 +55,7 @@ published as nightly `0.1.17-alpha-202612060029-d6339`).
 | Feature | Where | Notes |
 |---|---|---|
 | Text stamps, text watermark, text headers/footers with `{page}`, `{total-pages}`, `{date}`, `{time}`, `{title}` | ✅ PlasticPdf | `PdfEditor.ApplyStamp(TextStamp)`, `AddWatermark`, `AddTextHeader`, `AddTextFooter`; alignment, offsets, rotation, opacity, behind/over content; correct on rotated pages. Standard fonts only for now. |
+| Stamps at positions PdfPig found (onto or next to a word, image or point) | ✅ PlasticPdf | `Stamp.Area` takes PdfPig's coordinates (`word.BoundingBox`, `image.Bounds`); rotated areas rotate the stamp. |
 | Stamps with embedded TrueType fonts (any Unicode text) | ⬆ Upstream, then 🛠 PlasticPdf | PdfPig's font writers are internal and only usable through `PdfDocumentBuilder`. |
 | Image stamps | ⬆ Upstream, then 🛠 PlasticPdf | PdfPig's JPEG/PNG image writing is internal. |
 | HTML stamps/watermarks, HTML headers/footers on existing PDFs | 🛠 PlasticPdf.Chromium + ⬆ page import | Render the HTML with Chromium, place the page as form XObject. |
