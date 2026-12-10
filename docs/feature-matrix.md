@@ -13,7 +13,7 @@ published as nightly `0.1.17-alpha-202612060029-d6339`).
 |---|---|
 | **PdfPig** | PdfPig already does it: use PdfPig. PlasticPdf does not wrap it. |
 | **PdfPig master** | In PdfPig master, not yet in a stable release. |
-| **PdfPig ecosystem** | A separate project of the PdfPig maintainers, e.g. [PdfPig.Rendering.Skia](https://github.com/BobLd/PdfPig.Rendering.Skia). |
+| **PdfPig ecosystem** | A separate project of the PdfPig maintainers, e.g. [PdfPig.Rendering.Skia](https://github.com/BobLd/PdfPig.Rendering.Skia): use it. PlasticPdf does not wrap or compete with it. |
 | ✅ **PlasticPdf** | Implemented in PlasticPdf. |
 | 🛠 **PlasticPdf** | Planned for PlasticPdf. |
 | ⬆ **Upstream** | A low-level capability PdfPig is missing; it belongs in PdfPig and is listed in [pdfpig-upstream.md](pdfpig-upstream.md). PlasticPdf does not re-implement it. |

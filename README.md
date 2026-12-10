@@ -6,6 +6,8 @@ Free, open-source (Apache-2.0) PDF features for .NET that [PdfPig](https://githu
 have – the ones commercial libraries sell. PlasticPdf builds on PdfPig and complements it:
 
 - **Read, extract, create or merge documents?** Use PdfPig.
+- **Render pages to images** (PNG, JPEG, thumbnails)? Use
+  [PdfPig.Rendering.Skia](https://github.com/BobLd/PdfPig.Rendering.Skia).
 - **Change existing documents** (stamps, watermarks, headers/footers, rotation, later signatures, forms, …) or
   **convert HTML to PDF**? Use PlasticPdf.
 
