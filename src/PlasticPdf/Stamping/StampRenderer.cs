@@ -166,7 +166,7 @@ internal sealed class StampRenderer(ObjectAccess objects)
             .Replace("{time}", context.Now.ToString(stamp.TimeFormat, CultureInfo.InvariantCulture))
             .Replace("{title}", context.Title ?? string.Empty);
 
-    private IndirectReferenceToken GetFont(Standard14Font font)
+    internal IndirectReferenceToken GetFont(Standard14Font font)
     {
         if (!fonts.TryGetValue(font, out var reference))
         {

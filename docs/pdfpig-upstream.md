@@ -14,6 +14,8 @@ State checked: PdfPig master `d6339bc` (2026-12-05).
 | 1 | **Object reference of a page**: a public `Catalog.GetPageNode(int)` returning the public `PageTreeNode` (in preparation) | Every edit of an existing page replaces the page object. PlasticPdf walks `/Kids` itself to find the references. | `Catalog.Pages` and `Pages.GetPageNode` are internal; `PageTreeNode.Reference` is public but unreachable. |
 | 2 | **Read back pending objects** of `PdfIncrementalUpdateBuilder`, e.g. `TryGetObject(IndirectReference, out IToken)` | Several edits of the same object (rotate, then stamp) must build on each other. PlasticPdf mirrors the replacements. | The pending objects are private. |
 | 3 | **Document information in incremental updates**: `PdfIncrementalUpdateBuilder.SetDocumentInformation(DictionaryToken)`, without XMP synchronization (in preparation) | Changing metadata of a document that has no `/Info` yet. | `/Root` and `/Info` are copied from the previous trailer. |
+| 3b | **Object reference of form fields**: the reference of a field's dictionary on `AcroFieldBase`, and fully qualified names | Filling and flattening forms replaces field and widget objects. PlasticPdf walks `/Fields` itself to find the references. | `AcroFieldBase.Dictionary` is public, its reference is not. |
+| 3c | **`PdfRectangle.Rotation` of a point**: 0 instead of -90 | A rectangle without width and height has no direction; `GetT()` falls back to the left side, which has no length either. PlasticPdf works around it for stamp areas. | Returns -90 for `new PdfRectangle(p, p)`. |
 
 ## Medium: writing onto existing pages
 

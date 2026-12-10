@@ -8,7 +8,7 @@ have – the ones commercial libraries sell. PlasticPdf builds on PdfPig and com
 - **Read, extract, create or merge documents?** Use PdfPig.
 - **Render pages to images** (PNG, JPEG, thumbnails)? Use
   [PdfPig.Rendering.Skia](https://github.com/BobLd/PdfPig.Rendering.Skia).
-- **Change existing documents** (stamps, watermarks, headers/footers, rotation, later signatures, forms, …) or
+- **Change existing documents** (stamps, watermarks, headers/footers, rotation, forms, later signatures, …) or
   **convert HTML to PDF**? Use PlasticPdf.
 
 Website: https://plasticsoft.github.io/plasticpdf/
@@ -56,6 +56,25 @@ editor.ApplyStamp(new TextStamp("PAID")
 
 File.WriteAllBytes("report-stamped.pdf", editor.Build());
 ```
+
+### Filling forms
+
+```csharp
+using var document = PdfDocument.Open("application.pdf");   // PdfPig lists the fields: document.TryGetForm(out var form)
+var editor = new PdfEditor(document);
+
+editor.SetFieldValue("name", "Jane Doe");
+editor.SetFieldValue("address.city", "Berlin");       // fully qualified names
+editor.SetFieldValue("country", "Germany");           // list and combo boxes: export value or displayed text
+editor.SetFieldValue("payment", "Invoice");           // radio buttons: the button's name
+editor.SetCheckBox("terms", true);
+editor.FlattenForm();                                  // optional: draw the fields into the pages and remove the form
+
+File.WriteAllBytes("application-filled.pdf", editor.Build());
+```
+
+Every set value gets an appearance, so all viewers show it, written with the standard font closest to the field's
+font.
 
 ### HTML to PDF
 
@@ -130,6 +149,11 @@ for (var page = 1; page <= document.NumberOfPages; page++)
 
 `PdfEditor` writes all changes as one incremental update with PdfPig's `PdfIncrementalUpdateBuilder`: the original
 bytes stay untouched, so existing signatures remain valid and the edit can be undone by truncating the file.
+
+**PDF/A documents** (and so ZUGFeRD and Factur-X invoices) require every font to be embedded. PlasticPdf writes text
+with standard fonts that it cannot embed yet, so for a document whose metadata claims PDF/A it refuses changes that
+write text, with an `InvalidOperationException`. Rotating pages works. Set `editor.AllowPdfAViolations = true` to
+write text anyway; the document then no longer conforms to the PDF/A it claims.
 
 ## Packages
 
