@@ -6,6 +6,8 @@ Free, open-source (Apache-2.0) PDF features for .NET that [PdfPig](https://githu
 have – the ones commercial libraries sell. PlasticPdf builds on PdfPig and complements it:
 
 - **Read, extract, create or merge documents?** Use PdfPig.
+- **Render pages to images** (PNG, JPEG, thumbnails)? Use
+  [PdfPig.Rendering.Skia](https://github.com/BobLd/PdfPig.Rendering.Skia).
 - **Change existing documents** (stamps, watermarks, headers/footers, rotation, later signatures, forms, …) or
   **convert HTML to PDF**? Use PlasticPdf.
 
@@ -73,6 +75,25 @@ renderer.RenderOptions.EnableJavaScript = false;
 
 and do not give it a local folder as base URL. `NoNetwork` allows only inline resources such as data URIs;
 `PublicInternetOnly` blocks loopback, private, link-local and other non-public IPv4 and IPv6 addresses.
+
+### Pages as images
+
+PlasticPdf does not render pages. Use [PdfPig.Rendering.Skia](https://github.com/BobLd/PdfPig.Rendering.Skia)
+from the PdfPig maintainers:
+
+```csharp
+using UglyToad.PdfPig;
+using UglyToad.PdfPig.Rendering.Skia;
+
+using var document = PdfDocument.Open("report.pdf", SkiaRenderingParsingOptions.Instance);
+document.AddSkiaPageFactory();
+
+for (var page = 1; page <= document.NumberOfPages; page++)
+{
+    using var png = document.GetPageAsPng(page, scale: 2);   // 2 pixels per point = 144 dpi
+    File.WriteAllBytes($"report-{page}.png", png.ToArray());
+}
+```
 
 ### How editing works
 
