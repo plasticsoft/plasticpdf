@@ -17,7 +17,7 @@ published as nightly `0.1.17-alpha-202612060029-d6339`).
 | ✅ **PlasticPdf** | Implemented in PlasticPdf. |
 | 🛠 **PlasticPdf** | Planned for PlasticPdf. |
 | ⬆ **Upstream** | A low-level capability PdfPig is missing; it belongs in PdfPig and is listed in [pdfpig-upstream.md](pdfpig-upstream.md). PlasticPdf does not re-implement it. |
-| — **Out of scope** | Needs an engine neither project should contain (Office layout, OCR, printer drivers). |
+| — **Out of scope** | Needs an engine neither project should contain (Office layout, printer drivers). |
 
 ## Creating and converting
 
@@ -70,13 +70,13 @@ published as nightly `0.1.17-alpha-202612060029-d6339`).
 | Text of the document, a page, page ranges; reading order | **PdfPig** | `Page.Text`, `GetWords`, DocumentLayoutAnalysis (`ContentOrderTextExtractor`, reading-order detectors). |
 | Text of optional content layers | **PdfPig** | `Page.GetOptionalContents()`. |
 | Images | **PdfPig** | `Page.GetImages()`, `IPdfImage.TryGetPng`. |
-| OCR | — Out of scope | |
+| OCR, searchable PDFs from scans | **PdfPig ecosystem**, then 🛠 PlasticPdf (later) | Render pages with PdfPig.Rendering.Skia, recognize the text with [RapidOcrNet](https://github.com/BobLd/RapidOcrNet). PlasticPdf would add what is recognized as an invisible text layer; with standard fonts that covers Latin scripts, other scripts need ⬆ font embedding. RapidOcrNet targets .NET 8 and later. |
 
 ## Rasterizing and other output formats
 
 | Feature | Where | Notes |
 |---|---|---|
-| PDF pages → PNG/JPEG/bitmaps, thumbnails | **PdfPig ecosystem** | PdfPig.Rendering.Skia. |
+| PDF pages → PNG/JPEG/bitmaps, thumbnails | **PdfPig ecosystem** | PdfPig.Rendering.Skia; see the example in the [README](../README.md#pages-as-images). |
 | Sanitize by rasterizing (flatten everything to images) | **PdfPig ecosystem** + **PdfPig** | Render with PdfPig.Rendering.Skia, rebuild with `PdfDocumentBuilder.AddPng`. |
 | PDF → HTML / SVG | — for now | Could build on PdfPig's letters plus a renderer. |
 | Printing | — Out of scope | Rasterize, then print with the platform's API. |

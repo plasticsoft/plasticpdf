@@ -10,8 +10,9 @@
 - Do not wrap features PdfPig already has (text and image extraction, merging, creating documents, reading forms,
   bookmarks, metadata or attachments). Users use PdfPig for those; the README points them there.
 - The same goes for projects of the PdfPig ecosystem, such as
-  [PdfPig.Rendering.Skia](https://github.com/BobLd/PdfPig.Rendering.Skia) for rendering pages to images: point
-  users to them instead of wrapping or competing with them.
+  [PdfPig.Rendering.Skia](https://github.com/BobLd/PdfPig.Rendering.Skia) for rendering pages to images and
+  [RapidOcrNet](https://github.com/BobLd/RapidOcrNet) for text recognition: point users to them, or build on them,
+  instead of wrapping or competing with them.
 - No second object model, parser or writer. If a feature needs a low-level capability PdfPig lacks or keeps
   internal, add it to [docs/pdfpig-upstream.md](docs/pdfpig-upstream.md) and propose it to PdfPig instead of
   re-implementing it here.
