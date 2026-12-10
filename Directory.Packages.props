@@ -1,6 +1,9 @@
 <Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- Versions below also apply to packages that are only referenced indirectly, so that security fixes of
+         dependencies reach the build and the packages' dependencies. -->
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
   <ItemGroup>
     <!-- Core -->
@@ -12,6 +15,8 @@
     <!-- HTML to PDF -->
     <PackageVersion Include="PuppeteerSharp" Version="26.0.0" />
     <PackageVersion Include="Markdig" Version="1.6.0" />
+    <!-- Comes with PuppeteerSharp; 10.0.0 to 10.0.15 are affected by GHSA-jhxf-6qff-p2jg (CVE-2026-128145). -->
+    <PackageVersion Include="System.Text.Json" Version="10.0.16" />
 
     <!-- Tests -->
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
