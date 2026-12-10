@@ -87,7 +87,11 @@ internal sealed class FolderContent : LocalContent
 {
     private readonly string root;
 
-    public FolderContent(string folder) => root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+    public FolderContent(string folder) => root = FullFolderPath(folder);
+
+    /// <summary>The full path of a folder, ending with the directory separator, so that it is a prefix only of its own files.</summary>
+    public static string FullFolderPath(string folder) =>
+        Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
     protected override bool TryReadFile(string path, out byte[] data)
     {
