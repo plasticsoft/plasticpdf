@@ -79,6 +79,18 @@ public sealed class ChromiumRenderOptions
     /// <summary>Pages to print, for example <c>1-5, 8, 11-13</c>. Default: all.</summary>
     public string? PageRanges { get; set; }
 
+    /// <summary>
+    /// Decides which URLs the page may load while it is rendered: images, style sheets, fonts, frames, requests of
+    /// scripts and redirects. The document given to the render method is always loaded. Default: <c>null</c>,
+    /// everything may be loaded.
+    /// </summary>
+    /// <remarks>
+    /// Set a filter whenever the HTML is not fully trusted, because the browser loads what the HTML references even
+    /// with JavaScript turned off, including internal addresses; see <see cref="RequestFilters"/>. WebSocket
+    /// connections of scripts are not filtered, so also turn off <see cref="EnableJavaScript"/> for untrusted HTML.
+    /// </remarks>
+    public Func<Uri, bool>? RequestFilter { get; set; }
+
     /// <summary>Runs the page's JavaScript. Default: <c>true</c>. Turn it off for untrusted HTML.</summary>
     public bool EnableJavaScript { get; set; } = true;
 
