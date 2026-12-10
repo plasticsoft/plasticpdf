@@ -321,6 +321,51 @@ public sealed class ChromiumPdfRendererTests(BrowserFixture fixture) : IDisposab
     }
 
     [Fact]
+    public async Task RenderUrl_DoesNotShareCookiesBetweenRenders()
+    {
+        using var server = new TestServer(request => (200, $"<p>Cookie [{request.Cookies["session"]?.Value}]</p>", null));
+        var withCookie = new ChromiumRenderOptions();
+        withCookie.Cookies["session"] = "CookieValue";
+
+        var first = Text(await fixture.Require().RenderUrlAsync(server.BaseUrl, withCookie, Token));
+        var second = Text(await fixture.Require().RenderUrlAsync(server.BaseUrl, new ChromiumRenderOptions(), Token));
+
+        Assert.Contains("Cookie [CookieValue]", first);
+        Assert.Contains("Cookie []", second);
+    }
+
+    [Fact]
+    public async Task RenderHtml_WritesIntoAStreamAndLeavesItOpen()
+    {
+        using var output = new MemoryStream();
+
+        await fixture.Require().RenderHtmlAsync("<p>Into a stream</p>", output, cancellationToken: Token);
+
+        Assert.True(output.CanWrite);
+        Assert.Contains("Into a stream", Text(output.ToArray()));
+    }
+
+    [Fact]
+    public async Task RenderUrl_WritesIntoAStream()
+    {
+        using var server = new TestServer(_ => (200, "<p>Page into a stream</p>", null));
+        using var output = new MemoryStream();
+
+        await fixture.Require().RenderUrlAsync(server.BaseUrl, output, cancellationToken: Token);
+
+        Assert.Contains("Page into a stream", Text(output.ToArray()));
+    }
+
+    [Fact]
+    public void RenderHtml_RejectsAStreamThatIsNotWritableBeforeRendering()
+    {
+        using var readOnly = new MemoryStream(new byte[1], writable: false);
+
+        Assert.Throws<ArgumentException>(() => { _ = fixture.Renderer.RenderHtmlAsync("<p>x</p>", readOnly, cancellationToken: Token); });
+        Assert.Throws<ArgumentNullException>(() => { _ = fixture.Renderer.RenderHtmlAsync("<p>x</p>", (Stream)null!, cancellationToken: Token); });
+    }
+
+    [Fact]
     public async Task RenderUrl_AuthenticatesWithCredentials()
     {
         var expected = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("user:secret"));

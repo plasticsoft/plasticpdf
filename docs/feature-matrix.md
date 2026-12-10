@@ -23,7 +23,8 @@ published as nightly `0.1.17-alpha-202612060029-d6339`).
 
 | Feature | Where | Notes |
 |---|---|---|
-| HTML string, HTML file, URL → PDF (Chromium) | ✅ PlasticPdf.Chromium | `ChromiumPdfRenderer.RenderHtmlAsync`, `RenderHtmlFileAsync`, `RenderUrlAsync` (and blocking versions). Chromium via PuppeteerSharp; installed Chrome/Edge or downloaded `chrome-headless-shell`. |
+| HTML string, HTML file, URL → PDF (Chromium) | ✅ PlasticPdf.Chromium | `ChromiumPdfRenderer.RenderHtmlAsync`, `RenderHtmlFileAsync`, `RenderUrlAsync` (and blocking versions); the PDF as bytes or written into a stream. Chromium via PuppeteerSharp; installed Chrome/Edge or downloaded `chrome-headless-shell`. Every render has its own browser context. |
+| Use a browser that is already running (e.g. in a container) | ✅ PlasticPdf.Chromium | `ChromiumBrowserOptions.Endpoint` or `PLASTICPDF_CHROMIUM_ENDPOINT`: DevTools address or WebSocket URL; the browser is left running. |
 | Zipped HTML site → PDF | ✅ PlasticPdf.Chromium | `RenderZipAsync`. |
 | Markdown → PDF | ✅ PlasticPdf.Chromium | `RenderMarkdownAsync`, `RenderMarkdownFileAsync`: Markdig with common extensions, default style sheet. |
 | XML + XSLT → PDF | ✅ PlasticPdf.Chromium | `RenderXmlAsync`; XSLT scripts and `document()` are disabled. |
