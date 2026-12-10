@@ -3,12 +3,15 @@ using PuppeteerSharp;
 
 namespace PlasticPdf.Chromium.Internal;
 
-/// <summary>Finds or downloads a browser, starts it on first use and shares it between renders.</summary>
+/// <summary>
+/// Connects to a running browser, or finds or downloads one and starts it, on first use; shares it between renders.
+/// </summary>
 internal sealed class BrowserHost : IAsyncDisposable
 {
     private readonly ChromiumBrowserOptions options;
     private readonly SemaphoreSlim gate = new(1, 1);
     private IBrowser? browser;
+    private bool isRunningBrowser;
     private bool disposed;
 
     public BrowserHost(ChromiumBrowserOptions options) => this.options = options;
@@ -30,8 +33,16 @@ internal sealed class BrowserHost : IAsyncDisposable
 
             if (browser is not null)
             {
-                await browser.DisposeAsync().ConfigureAwait(false);
+                await ReleaseAsync(browser).ConfigureAwait(false);
                 browser = null;
+            }
+
+            var endpoint = ResolveEndpoint(options, Environment.GetEnvironmentVariable(ChromiumBrowserOptions.EndpointVariable));
+            if (endpoint is not null)
+            {
+                browser = await ConnectAsync(endpoint, cancellationToken).ConfigureAwait(false);
+                isRunningBrowser = true;
+                return browser;
             }
 
             var (path, isHeadlessShell) = await ResolveExecutableAsync(cancellationToken).ConfigureAwait(false);
@@ -49,6 +60,7 @@ internal sealed class BrowserHost : IAsyncDisposable
                 Args = arguments.ToArray(),
                 Timeout = (int)options.LaunchTimeout.TotalMilliseconds,
             }).ConfigureAwait(false);
+            isRunningBrowser = false;
 
             return browser;
         }
@@ -66,13 +78,87 @@ internal sealed class BrowserHost : IAsyncDisposable
             disposed = true;
             if (browser is not null)
             {
-                await browser.DisposeAsync().ConfigureAwait(false);
+                await ReleaseAsync(browser).ConfigureAwait(false);
                 browser = null;
             }
         }
         finally
         {
             gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// The running browser to connect to: <see cref="ChromiumBrowserOptions.Endpoint"/>, or the environment variable
+    /// unless <see cref="ChromiumBrowserOptions.ExecutablePath"/> names a browser to start.
+    /// </summary>
+    internal static Uri? ResolveEndpoint(ChromiumBrowserOptions options, string? environmentValue)
+    {
+        if (options.Endpoint is not null)
+        {
+            return options.Endpoint;
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.ExecutablePath) || string.IsNullOrWhiteSpace(environmentValue))
+        {
+            return null;
+        }
+
+        return Uri.TryCreate(environmentValue!.Trim(), UriKind.Absolute, out var uri) && ChromiumBrowserOptions.IsEndpoint(uri)
+            ? uri
+            : throw new InvalidOperationException(
+                $"The environment variable {ChromiumBrowserOptions.EndpointVariable} must be an absolute http, https, ws or wss URL.");
+    }
+
+    private async Task<IBrowser> ConnectAsync(Uri endpoint, CancellationToken cancellationToken)
+    {
+        var connectOptions = endpoint.Scheme is "ws" or "wss"
+            ? new ConnectOptions { BrowserWSEndpoint = endpoint.AbsoluteUri }
+            : new ConnectOptions { BrowserURL = endpoint.AbsoluteUri.TrimEnd('/') };
+
+        var connecting = Puppeteer.ConnectAsync(connectOptions);
+        using var stopDelay = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var delay = Task.Delay(options.LaunchTimeout, stopDelay.Token);
+        if (await Task.WhenAny(connecting, delay).ConfigureAwait(false) != connecting)
+        {
+            // A connection that is made after all is closed again; a failure is observed.
+            _ = connecting.ContinueWith(
+                x =>
+                {
+                    if (x.Status == TaskStatus.RanToCompletion)
+                    {
+                        x.Result.Disconnect();
+                    }
+                    else
+                    {
+                        _ = x.Exception;
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // The query is left out of the message: services that host browsers put access tokens there.
+            throw new TimeoutException(
+                $"Connecting to the browser at {endpoint.GetLeftPart(UriPartial.Path)} took longer than {options.LaunchTimeout}.");
+        }
+
+        stopDelay.Cancel();
+        return await connecting.ConfigureAwait(false);
+    }
+
+    /// <summary>Closes a browser this host started; disconnects from a running browser and leaves it running.</summary>
+    private async Task ReleaseAsync(IBrowser current)
+    {
+        if (isRunningBrowser)
+        {
+            current.Disconnect();
+        }
+        else
+        {
+            await current.DisposeAsync().ConfigureAwait(false);
         }
     }
 

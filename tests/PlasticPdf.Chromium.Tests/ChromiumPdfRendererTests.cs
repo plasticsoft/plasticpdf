@@ -243,6 +243,47 @@ public sealed class ChromiumPdfRendererTests(BrowserFixture fixture) : IDisposab
     }
 
     [Fact]
+    public async Task RenderHtml_WithALocalFolder_IsServedByPlasticPdf()
+    {
+        var text = Text(await fixture.Require().RenderHtmlAsync(
+            "<p id='origin'></p><p>Grüße aus Köln</p><script>document.getElementById('origin').textContent = 'Origin ' + location.origin;</script>",
+            folder,
+            cancellationToken: Token));
+
+        Assert.Contains("Origin https://plasticpdf.invalid", text);
+        Assert.Contains("Grüße aus Köln", text);
+    }
+
+    [Fact]
+    public async Task RenderHtmlFile_DoesNotServeFilesOutsideItsFolder()
+    {
+        var site = Directory.CreateDirectory(Path.Combine(folder, "site")).FullName;
+        File.WriteAllText(Path.Combine(folder, "secret.css"), ".x::after{content:'Secret'}");
+        File.WriteAllText(Path.Combine(site, "own.css"), ".y::after{content:'Own'}");
+        var page = Path.Combine(site, "page.html");
+        File.WriteAllText(page, "<link rel='stylesheet' href='../secret.css'><link rel='stylesheet' href='..%2fsecret.css'><link rel='stylesheet' href='own.css'><p class='x'></p><p class='y'></p>");
+
+        var text = Text(await fixture.Require().RenderHtmlFileAsync(page, cancellationToken: Token));
+
+        Assert.Contains("Own", text);
+        Assert.DoesNotContain("Secret", text);
+    }
+
+    [Fact]
+    public async Task RenderHtml_WithNoNetwork_StillLoadsTheLocalFolder()
+    {
+        using var server = new TestServer(_ => (200, ".z::after{content:'Remote'}", null));
+        File.WriteAllText(Path.Combine(folder, "local.css"), ".x::after{content:'Local'}");
+        var html = $"<link rel='stylesheet' href='local.css'><link rel='stylesheet' href='{server.BaseUrl}remote.css'><p class='x'></p><p class='z'></p>";
+
+        var text = Text(await fixture.Require().RenderHtmlAsync(html, folder, new ChromiumRenderOptions { RequestFilter = RequestFilters.NoNetwork }, Token));
+
+        Assert.Contains("Local", text);
+        Assert.DoesNotContain("Remote", text);
+        Assert.Equal(0, server.RequestCount);
+    }
+
+    [Fact]
     public async Task RenderHtmlFile_ResolvesRelativeUrlsAgainstItsFolder()
     {
         File.WriteAllText(Path.Combine(folder, "style.css"), ".x::after{content:'FileStyle'}");
@@ -318,6 +359,51 @@ public sealed class ChromiumPdfRendererTests(BrowserFixture fixture) : IDisposab
 
         Assert.Contains("Header HeaderValue", text);
         Assert.Contains("Cookie CookieValue", text);
+    }
+
+    [Fact]
+    public async Task RenderUrl_DoesNotShareCookiesBetweenRenders()
+    {
+        using var server = new TestServer(request => (200, $"<p>Cookie [{request.Cookies["session"]?.Value}]</p>", null));
+        var withCookie = new ChromiumRenderOptions();
+        withCookie.Cookies["session"] = "CookieValue";
+
+        var first = Text(await fixture.Require().RenderUrlAsync(server.BaseUrl, withCookie, Token));
+        var second = Text(await fixture.Require().RenderUrlAsync(server.BaseUrl, new ChromiumRenderOptions(), Token));
+
+        Assert.Contains("Cookie [CookieValue]", first);
+        Assert.Contains("Cookie []", second);
+    }
+
+    [Fact]
+    public async Task RenderHtml_WritesIntoAStreamAndLeavesItOpen()
+    {
+        using var output = new MemoryStream();
+
+        await fixture.Require().RenderHtmlAsync("<p>Into a stream</p>", output, cancellationToken: Token);
+
+        Assert.True(output.CanWrite);
+        Assert.Contains("Into a stream", Text(output.ToArray()));
+    }
+
+    [Fact]
+    public async Task RenderUrl_WritesIntoAStream()
+    {
+        using var server = new TestServer(_ => (200, "<p>Page into a stream</p>", null));
+        using var output = new MemoryStream();
+
+        await fixture.Require().RenderUrlAsync(server.BaseUrl, output, cancellationToken: Token);
+
+        Assert.Contains("Page into a stream", Text(output.ToArray()));
+    }
+
+    [Fact]
+    public void RenderHtml_RejectsAStreamThatIsNotWritableBeforeRendering()
+    {
+        using var readOnly = new MemoryStream(new byte[1], writable: false);
+
+        Assert.Throws<ArgumentException>(() => { _ = fixture.Renderer.RenderHtmlAsync("<p>x</p>", readOnly, cancellationToken: Token); });
+        Assert.Throws<ArgumentNullException>(() => { _ = fixture.Renderer.RenderHtmlAsync("<p>x</p>", (Stream)null!, cancellationToken: Token); });
     }
 
     [Fact]

@@ -73,8 +73,28 @@ renderer.RenderOptions.RequestFilter = RequestFilters.NoNetwork;   // or PublicI
 renderer.RenderOptions.EnableJavaScript = false;
 ```
 
-and do not give it a local folder as base URL. `NoNetwork` allows only inline resources such as data URIs;
-`PublicInternetOnly` blocks loopback, private, link-local and other non-public IPv4 and IPv6 addresses.
+and give it a local base folder only if its files may end up in the PDF. `NoNetwork` allows only inline resources such
+as data URIs and local files; `PublicInternetOnly` blocks loopback, private, link-local and other non-public IPv4 and
+IPv6 addresses.
+
+**Local files** (HTML and Markdown files, zip files, a local base folder) are served to the browser by PlasticPdf
+itself, from the folder or straight from the zip file: a page can load the files in its folder and subfolders and no
+others, and nothing is extracted to temporary folders.
+
+**A browser that is already running.** Instead of starting a browser, the renderer can connect to one, for example
+a browser in a container that several services share. Every render gets its own browser context, so renders do not
+see each other's cookies:
+
+```csharp
+await using var renderer = new ChromiumPdfRenderer(new ChromiumBrowserOptions
+{
+    Endpoint = new Uri("http://127.0.0.1:9222"),   // or ws://…/devtools/browser/…, or PLASTICPDF_CHROMIUM_ENDPOINT
+});
+
+await renderer.RenderUrlAsync("https://example.com", output);   // writes the PDF into a stream
+```
+
+Local files work with it too, as PlasticPdf serves them itself.
 
 ### Pages as images
 
