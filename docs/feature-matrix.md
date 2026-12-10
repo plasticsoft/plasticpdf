@@ -130,6 +130,7 @@ published as nightly `0.1.17-alpha-202612060029-d6339`).
 |---|---|---|
 | PDF/A-1a/1b/2a/2b/3a/3b for new documents | **PdfPig** | `PdfDocumentBuilder.ArchiveStandard`. |
 | Convert existing documents to PDF/A | 🛠 PlasticPdf (later) | Best effort; fonts that are not embedded need ⬆ font embedding. |
+| Keep PDF/A when editing | ✅ PlasticPdf (guard) / ⬆ Upstream | Changes that write text with standard fonts are refused for documents that claim PDF/A (`pdfaid:part` in XMP), unless `PdfEditor.AllowPdfAViolations` is set. Writing text into PDF/A documents needs ⬆ font embedding (item 4). |
 | PDF/UA | 🛠 PlasticPdf.Chromium | Tagged output exists (`GenerateTaggedPdf`); PDF/UA identification and checks are open. |
 | ZUGFeRD / Factur-X (PDF/A-3 + invoice XML) | 🛠 PlasticPdf | Builds on PdfPig master's `AddEmbeddedFile` with relationship. |
 | Compress streams, object streams, drop unused objects | ⬆ Upstream | Belongs in PdfPig's writer. |

@@ -45,4 +45,32 @@ internal static class TestDocuments
         ])));
         return builder.Build();
     }
+
+    /// <summary>Gives the document XMP metadata, for example a PDF/A identification.</summary>
+    public static byte[] WithXmpMetadata(byte[] input, string xml)
+    {
+        using var document = PdfDocument.Open(input);
+        var builder = new PdfIncrementalUpdateBuilder(document);
+        var metadata = builder.AddObject(new StreamToken(
+            new DictionaryToken(new Dictionary<NameToken, IToken>
+            {
+                [NameToken.Type] = NameToken.Metadata,
+                [NameToken.Subtype] = NameToken.Create("XML"),
+            }),
+            System.Text.Encoding.UTF8.GetBytes(xml)));
+        var root = document.Structure.Trailer.Root;
+        var catalog = (DictionaryToken)document.Structure.GetObject(root).Data;
+        builder.ReplaceObject(root, catalog.With(NameToken.Metadata, metadata));
+        return builder.Build();
+    }
+
+    /// <summary>XMP metadata that claims PDF/A, with the identification as attributes or as elements.</summary>
+    public static string PdfAMetadata(int part, string conformance, bool asElements = false, string? doctype = null) =>
+        (doctype ?? string.Empty) +
+        "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>" +
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">" +
+        (asElements
+            ? $"<rdf:Description rdf:about=\"\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\"><pdfaid:part>{part}</pdfaid:part><pdfaid:conformance>{conformance}</pdfaid:conformance></rdf:Description>"
+            : $"<rdf:Description rdf:about=\"\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\" pdfaid:part=\"{part}\" pdfaid:conformance=\"{conformance}\"/>") +
+        "</rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>";
 }

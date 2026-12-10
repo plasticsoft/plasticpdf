@@ -32,6 +32,7 @@ public sealed class PdfEditor
     private readonly ObjectAccess objects;
     private readonly PageEditor pageEditor;
     private readonly StampRenderer stampRenderer;
+    private readonly Lazy<PdfAIdentification?> pdfA;
 
     /// <summary>Starts editing a document. The document must stay open until <see cref="Build()"/> was called.</summary>
     /// <param name="document">A document opened with PdfPig.</param>
@@ -43,6 +44,7 @@ public sealed class PdfEditor
         objects = new ObjectAccess(document, builder);
         pageEditor = new PageEditor(objects);
         stampRenderer = new StampRenderer(objects);
+        pdfA = new Lazy<PdfAIdentification?>(() => PdfAIdentification.Read(document));
     }
 
     /// <summary>The document being edited.</summary>
@@ -50,6 +52,23 @@ public sealed class PdfEditor
 
     /// <summary>The number of pages.</summary>
     public int NumberOfPages => pageEditor.Count;
+
+    /// <summary>
+    /// Allows changes that make a PDF/A document no longer conform to PDF/A. Default: <c>false</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// PDF/A (and so ZUGFeRD and Factur-X invoices) requires every font that is used to be embedded. PlasticPdf
+    /// writes text with standard fonts that it cannot embed yet, so for a document whose XMP metadata claims PDF/A,
+    /// changes that write text (stamps, watermarks, headers and footers) throw an
+    /// <see cref="InvalidOperationException"/>. Changes that keep PDF/A, such as rotating pages, are always allowed.
+    /// </para>
+    /// <para>
+    /// Set this to make such changes anyway. The document then still claims PDF/A in its metadata, but validators
+    /// such as veraPDF reject it, and so may the receivers of an invoice.
+    /// </para>
+    /// </remarks>
+    public bool AllowPdfAViolations { get; set; }
 
     /// <summary>Sets the rotation of a page as shown by viewers.</summary>
     /// <param name="pageNumber">The 1-based page number.</param>
@@ -87,6 +106,7 @@ public sealed class PdfEditor
             throw new ArgumentNullException(nameof(stamp));
         }
 
+        RequirePdfAConformance("A stamp");
         var selected = SelectPages(pageNumbers);
         var context = new StampContext(NumberOfPages, DateTimeOffset.Now, Document.Information.Title);
         foreach (var pageNumber in selected)
@@ -122,6 +142,24 @@ public sealed class PdfEditor
     /// <summary>Writes the original document followed by the incremental update to a stream.</summary>
     /// <param name="output">The stream to write to.</param>
     public void Build(Stream output) => builder.Build(output);
+
+    /// <summary>
+    /// Refuses a change that writes text with a font that is not embedded, if the document claims PDF/A and
+    /// <see cref="AllowPdfAViolations"/> is not set.
+    /// </summary>
+    /// <param name="change">What would be written, for the message, for example "A stamp".</param>
+    internal void RequirePdfAConformance(string change)
+    {
+        if (AllowPdfAViolations || pdfA.Value is not { } identification)
+        {
+            return;
+        }
+
+        throw new InvalidOperationException(
+            $"The document is {identification}. {change} would be written with a standard font that PlasticPdf cannot embed yet, " +
+            $"and PDF/A requires all fonts to be embedded, so the document would no longer be {identification}. " +
+            $"Set {nameof(PdfEditor)}.{nameof(AllowPdfAViolations)} to make the change anyway.");
+    }
 
     private IReadOnlyList<int> SelectPages(int[] pageNumbers)
     {

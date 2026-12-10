@@ -131,6 +131,11 @@ for (var page = 1; page <= document.NumberOfPages; page++)
 `PdfEditor` writes all changes as one incremental update with PdfPig's `PdfIncrementalUpdateBuilder`: the original
 bytes stay untouched, so existing signatures remain valid and the edit can be undone by truncating the file.
 
+**PDF/A documents** (and so ZUGFeRD and Factur-X invoices) require every font to be embedded. PlasticPdf writes text
+with standard fonts that it cannot embed yet, so for a document whose metadata claims PDF/A it refuses changes that
+write text, with an `InvalidOperationException`. Rotating pages works. Set `editor.AllowPdfAViolations = true` to
+write text anyway; the document then no longer conforms to the PDF/A it claims.
+
 ## Packages
 
 | Package | Content | State |
