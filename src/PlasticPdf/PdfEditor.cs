@@ -1,5 +1,6 @@
 using PlasticPdf.Forms;
 using PlasticPdf.Internal;
+using PlasticPdf.Signing;
 using PlasticPdf.Stamping;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Graphics.Colors;
@@ -35,6 +36,7 @@ public sealed class PdfEditor
     private readonly StampRenderer stampRenderer;
     private readonly Lazy<PdfAIdentification?> pdfA;
     private FormEditor? formEditor;
+    private PendingSignature? signature;
 
     /// <summary>Starts editing a document. The document must stay open until <see cref="Build()"/> was called.</summary>
     /// <param name="document">A document opened with PdfPig.</param>
@@ -62,8 +64,9 @@ public sealed class PdfEditor
     /// <para>
     /// PDF/A (and so ZUGFeRD and Factur-X invoices) requires every font that is used to be embedded. PlasticPdf
     /// writes text with standard fonts that it cannot embed yet, so for a document whose XMP metadata claims PDF/A,
-    /// changes that write text (stamps, watermarks, headers and footers, values of text and choice fields) throw an
-    /// <see cref="InvalidOperationException"/>. Changes that keep PDF/A, such as rotating pages, are always allowed.
+    /// changes that write text (stamps, watermarks, headers and footers, values of text and choice fields, visible
+    /// signatures) throw an <see cref="InvalidOperationException"/>. Changes that keep PDF/A, such as rotating pages,
+    /// are always allowed.
     /// </para>
     /// <para>
     /// Set this to make such changes anyway. The document then still claims PDF/A in its metadata, but validators
@@ -171,13 +174,104 @@ public sealed class PdfEditor
     /// <remarks>Fields set in the same edit are flattened with their new values. Other annotations stay.</remarks>
     public void FlattenForm() => Forms.Flatten();
 
+    /// <summary>
+    /// Signs the document when it is built. The signature covers the whole document including the other changes of
+    /// this edit; one signature per edit.
+    /// </summary>
+    /// <param name="signature">The signature.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The edit is already signed, the field name is taken, or the signature is visible and the document claims PDF/A
+    /// (its text would use a font that is not embedded; invisible signatures keep PDF/A), see <see cref="AllowPdfAViolations"/>.
+    /// </exception>
+    public void Sign(PdfSignature signature)
+    {
+        if (signature is null)
+        {
+            throw new ArgumentNullException(nameof(signature));
+        }
+
+        if (this.signature is not null)
+        {
+            throw new InvalidOperationException("The edit is already signed. Sign the result again for a further signature.");
+        }
+
+        if (signature.Area is not null)
+        {
+            RequirePdfAConformance("A visible signature");
+        }
+
+        this.signature = PendingSignature.Add(objects, pageEditor, stampRenderer, signature);
+    }
+
     /// <summary>Writes the original document followed by the incremental update.</summary>
     /// <returns>The bytes of the edited document.</returns>
-    public byte[] Build() => builder.Build();
+    /// <remarks>With a signature that uses a time stamp server, this waits for it; prefer <see cref="BuildAsync(CancellationToken)"/>.</remarks>
+    public byte[] Build() => signature is null ? builder.Build() : Task.Run(() => BuildAsync()).GetAwaiter().GetResult();
 
     /// <summary>Writes the original document followed by the incremental update to a stream.</summary>
     /// <param name="output">The stream to write to.</param>
-    public void Build(Stream output) => builder.Build(output);
+    /// <remarks>With a signature that uses a time stamp server, this waits for it; prefer <see cref="BuildAsync(Stream, CancellationToken)"/>.</remarks>
+    public void Build(Stream output)
+    {
+        if (signature is null)
+        {
+            builder.Build(output);
+            return;
+        }
+
+        var pdf = Build();
+        output.Write(pdf, 0, pdf.Length);
+    }
+
+    /// <summary>Writes the original document followed by the incremental update, signing it if requested.</summary>
+    /// <param name="cancellationToken">Cancels the request to a time stamp server.</param>
+    /// <returns>The bytes of the edited document.</returns>
+    public async Task<byte[]> BuildAsync(CancellationToken cancellationToken = default)
+    {
+        if (signature is not { } pending)
+        {
+            return builder.Build();
+        }
+
+        // A signature larger than the room reserved for it makes the update be written once more with enough room.
+        for (var attempt = 0; ; attempt++)
+        {
+            var pdf = builder.Build();
+            var contents = pending.FillByteRange(pdf);
+            var signed = new byte[pdf.Length - (contents.End - contents.Start)];
+            Buffer.BlockCopy(pdf, 0, signed, 0, contents.Start);
+            Buffer.BlockCopy(pdf, contents.End, signed, contents.Start, pdf.Length - contents.End);
+
+            var cms = await CmsSignature.CreateAsync(signed, pending.Signature, pending.SigningTime, cancellationToken).ConfigureAwait(false);
+            if (cms.Length <= pending.ContentsLength)
+            {
+                PendingSignature.FillContents(pdf, contents, cms);
+                return pdf;
+            }
+
+            if (attempt > 0)
+            {
+                throw new InvalidOperationException("The signature does not fit into the room reserved for it.");
+            }
+
+            pending.Enlarge(cms.Length + 2048);
+        }
+    }
+
+    /// <summary>Writes the original document followed by the incremental update to a stream, signing it if requested.</summary>
+    /// <param name="output">The stream to write to.</param>
+    /// <param name="cancellationToken">Cancels the request to a time stamp server and the writing.</param>
+    /// <returns>A task that completes when the document is written.</returns>
+    public async Task BuildAsync(Stream output, CancellationToken cancellationToken = default)
+    {
+        if (output is null)
+        {
+            throw new ArgumentNullException(nameof(output));
+        }
+
+        var pdf = await BuildAsync(cancellationToken).ConfigureAwait(false);
+        await output.WriteAsync(pdf, 0, pdf.Length, cancellationToken).ConfigureAwait(false);
+    }
 
     private FormEditor Forms => formEditor ??= new FormEditor(objects, pageEditor, stampRenderer, RequirePdfAConformance);
 

@@ -8,7 +8,7 @@ have – the ones commercial libraries sell. PlasticPdf builds on PdfPig and com
 - **Read, extract, create or merge documents?** Use PdfPig.
 - **Render pages to images** (PNG, JPEG, thumbnails)? Use
   [PdfPig.Rendering.Skia](https://github.com/BobLd/PdfPig.Rendering.Skia).
-- **Change existing documents** (stamps, watermarks, headers/footers, rotation, forms, later signatures, …) or
+- **Change existing documents** (stamps, watermarks, headers/footers, rotation, signatures, forms, …) or
   **convert HTML to PDF**? Use PlasticPdf.
 
 Website: https://plasticsoft.github.io/plasticpdf/
@@ -75,6 +75,34 @@ File.WriteAllBytes("application-filled.pdf", editor.Build());
 
 Every set value gets an appearance, so all viewers show it, written with the standard font closest to the field's
 font.
+
+### Signing
+
+```csharp
+using System.Security.Cryptography.X509Certificates;
+using PlasticPdf;
+using PlasticPdf.Signing;
+using UglyToad.PdfPig;
+using UglyToad.PdfPig.Core;
+
+using var certificate = X509CertificateLoader.LoadPkcs12FromFile("signer.p12", password);
+using var document = PdfDocument.Open("contract.pdf");
+var editor = new PdfEditor(document);
+
+editor.Sign(new PdfSignature(certificate)
+{
+    Reason = "Approved",
+    Location = "Berlin",
+    TimestampServer = new Uri("http://timestamp.example.com/"),   // optional, RFC 3161
+    Area = new PdfRectangle(350, 40, 550, 100),                     // optional; without it the signature is invisible
+});
+
+File.WriteAllBytes("contract-signed.pdf", await editor.BuildAsync());
+```
+
+The signature is a PAdES signature (`ETSI.CAdES.detached`) by default, or `adbe.pkcs7.detached` with
+`Format = SignatureFormat.Pkcs7`. It is added as an incremental update, so earlier signatures stay valid, and it
+covers the other changes of the same edit. Time stamps need .NET 8 or later.
 
 ### HTML to PDF
 
