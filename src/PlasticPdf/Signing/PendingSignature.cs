@@ -314,7 +314,9 @@ internal sealed class PendingSignature
         var (visibleLeft, visibleBottom) = (corners.Min(x => x.X), corners.Min(x => x.Y));
         var (width, height) = (corners.Max(x => x.X) - visibleLeft, corners.Max(x => x.Y) - visibleBottom);
 
-        var toUserSpace = StampRenderer.VisibleToUserSpace(page.CropBox, page.Rotation);
+        // The area is in PdfPig's coordinates, so it is mapped back as PdfPig mapped it.
+        var (crop, rotation) = page.PdfPigView;
+        var toUserSpace = StampRenderer.VisibleToUserSpace(crop, rotation);
         var mapped = new[]
         {
             toUserSpace.Transform(new PdfPoint(visibleLeft, visibleBottom)),
