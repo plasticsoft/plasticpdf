@@ -101,7 +101,8 @@ published as nightly `0.1.17-alpha-202612060029-d6339`).
 | Encrypt (user/owner password, permissions, AES-256) | ⬆ Upstream | Encryption has to happen in PdfPig's writers. |
 | Remove a password | **PdfPig** (partly) / ⬆ Upstream | `PdfDocumentBuilder` writes unencrypted copies of pages; a faithful copy needs the full rewrite. |
 | Edit encrypted documents incrementally | ⬆ Upstream | `PdfIncrementalUpdateBuilder` rejects encrypted documents. |
-| Sign (PKCS#12/X509, PAdES, RFC 3161 timestamp, visible signature) | 🛠 PlasticPdf | Incremental update + `System.Security.Cryptography.Pkcs`. |
+| Sign (PKCS#12/X509, PAdES, RFC 3161 timestamp, visible signature) | ✅ PlasticPdf | `PdfEditor.Sign(PdfSignature)`: PAdES B-B (`ETSI.CAdES.detached`, signing-certificate-v2) or `adbe.pkcs7.detached`; SHA-256/384/512; intermediate certificates; B-T with an RFC 3161 time stamp server (.NET 8+); invisible or visible with text. Incremental update + `System.Security.Cryptography.Pkcs`; the placeholders are filled after PdfPig wrote the update. |
+| Certification signatures (DocMDP), long-term validation (PAdES B-LT/B-LTA: DSS, document time stamps) | 🛠 PlasticPdf | |
 | Verify signatures, detect changes after signing | 🛠 PlasticPdf | Uses `Structure.LocateDictionaryValue` and `Structure.Revisions` (PdfPig master). |
 | Remove signatures | 🛠 PlasticPdf | |
 | Revision history: list revisions, open an earlier revision | **PdfPig master** | `Structure.Revisions`. |
