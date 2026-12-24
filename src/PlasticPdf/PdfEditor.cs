@@ -232,8 +232,22 @@ public sealed class PdfEditor
     /// Makes the form part of the page content: the appearance of every visible field is drawn onto its page, and the
     /// fields are removed, so the values can no longer be changed.
     /// </summary>
-    /// <remarks>Fields set in the same edit are flattened with their new values. Other annotations stay.</remarks>
-    public void FlattenForm() => Forms.Flatten();
+    /// <remarks>
+    /// Fields set in the same edit are flattened with their new values. Other annotations stay. To sign in the same edit,
+    /// flatten first.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The edit is already signed: a signature is a form field too, so flattening would remove it.
+    /// </exception>
+    public void FlattenForm()
+    {
+        if (signature is not null)
+        {
+            throw new InvalidOperationException("The edit is already signed, and flattening the form would remove the signature. Flatten the form before signing.");
+        }
+
+        Forms.Flatten();
+    }
 
     /// <summary>
     /// Signs the document when it is built. The signature covers the whole document including the other changes of
