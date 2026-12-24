@@ -52,7 +52,7 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
     /// <param name="baseUrl">
     /// URL or local folder that relative links, images and style sheets are resolved against. Without one the page
     /// cannot load local files. From a local folder, PlasticPdf serves the page the files in it and its subfolders,
-    /// and no others.
+    /// and no others, or those of <see cref="ChromiumRenderOptions.LocalRoot"/>.
     /// </param>
     /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
     /// <param name="cancellationToken">Cancels the render.</param>
@@ -67,9 +67,9 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
         if (baseUrl is not null && HtmlSources.ToBaseUri(baseUrl) is { IsFile: true } folder)
         {
             // Served as a file of the folder, with a byte order mark, so that the browser reads it as UTF-8.
-            var content = new FolderContent(folder.LocalPath);
-            content.AddDocument(StringDocumentName, [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(html)]);
-            return RenderLocalAsync(content, StringDocumentName, options, cancellationToken);
+            var (content, prefix) = ServeFolder(folder.LocalPath, options);
+            content.AddDocument(prefix + StringDocumentName, [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(html)]);
+            return RenderLocalAsync(content, prefix + StringDocumentName, options, cancellationToken);
         }
 
         return RenderAsync((page, o, router) => LoadHtmlAsync(page, html, baseUrl), null, options, cancellationToken);
@@ -77,7 +77,7 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// Renders an HTML file; relative links resolve against its folder. PlasticPdf serves the page the files in that
-    /// folder and its subfolders, and no others.
+    /// folder and its subfolders, and no others, or those of <see cref="ChromiumRenderOptions.LocalRoot"/>.
     /// </summary>
     /// <param name="path">Path of the HTML file.</param>
     /// <param name="options">Options for this render; <see cref="RenderOptions"/> when <c>null</c>.</param>
@@ -119,7 +119,8 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
                 throw new FileNotFoundException("The HTML file does not exist.", path);
             }
 
-            return RenderLocalAsync(new FolderContent(Path.GetDirectoryName(path)!), Path.GetFileName(path), options, cancellationToken);
+            var (content, prefix) = ServeFolder(Path.GetDirectoryName(path)!, options);
+            return RenderLocalAsync(content, prefix + Path.GetFileName(path), options, cancellationToken);
         }
 
         return RenderAsync((page, o, router) => NavigateAsync(page, url, o, router), null, options, cancellationToken);
@@ -385,6 +386,27 @@ public sealed class ChromiumPdfRenderer : IDisposable, IAsyncDisposable
 
     /// <summary>The name under which an HTML string with a local base folder is served.</summary>
     private const string StringDocumentName = "plasticpdf-document.html";
+
+    /// <summary>
+    /// The files a local page is served from: its own folder, or <see cref="ChromiumRenderOptions.LocalRoot"/>; and
+    /// the path of the page's folder in them, empty or ending with <c>/</c>.
+    /// </summary>
+    private (FolderContent Content, string Prefix) ServeFolder(string folder, ChromiumRenderOptions? options)
+    {
+        if ((options ?? renderOptions).LocalRoot is not { } localRoot)
+        {
+            return (new FolderContent(folder), string.Empty);
+        }
+
+        var root = FolderContent.FullFolderPath(localRoot);
+        var own = FolderContent.FullFolderPath(folder);
+        if (!own.StartsWith(root, StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"The local root '{localRoot}' does not contain the folder of the page, '{folder}'.", nameof(options));
+        }
+
+        return (new FolderContent(root), own.Substring(root.Length).Replace(Path.DirectorySeparatorChar, '/'));
+    }
 
     private async Task<byte[]> RenderLocalAsync(LocalContent content, string mainFile, ChromiumRenderOptions? options, CancellationToken cancellationToken)
     {

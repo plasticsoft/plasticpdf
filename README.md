@@ -137,7 +137,13 @@ IPv6 addresses.
 
 **Local files** (HTML and Markdown files, zip files, a local base folder) are served to the browser by PlasticPdf
 itself, from the folder or straight from the zip file: a page can load the files in its folder and subfolders and no
-others, and nothing is extracted to temporary folders.
+others, and nothing is extracted to temporary folders. A page that links outside its folder, for example
+`docs/page.html` to `../css/style.css`, needs a folder that holds both; files outside are left out without an error:
+
+```csharp
+var options = new ChromiumRenderOptions { LocalRoot = "site" };   // site/docs/page.html may load site/css/style.css
+await renderer.RenderHtmlFileAsync("site/docs/page.html", options);
+```
 
 **A browser that is already running.** Instead of starting a browser, the renderer can connect to one, for example
 a browser in a container that several services share. Every render gets its own browser context, so renders do not
