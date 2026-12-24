@@ -190,6 +190,25 @@ public sealed class SigningTests
         Assert.Contains(Hex("Reason: Approved") + " Tj", appearance);
     }
 
+    [Fact]
+    public async Task Sign_VisibleOnAPageThatInheritsItsCropBox_UsesTheCoordinatesOfPdfPig()
+    {
+        var input = TestDocuments.WithInheritedCropBox(TestDocuments.WithPages(1), new PdfRectangle(100, 100, 500, 700));
+        PdfRectangle crop;
+        using (var original = PdfDocument.Open(input))
+        {
+            // The media box as long as PdfPig does not inherit the crop box, the crop box once it does.
+            crop = original.GetPage(1, Token).CropBox.Bounds;
+        }
+
+        var signed = await SignAsync(input, new PdfSignature(TestCertificates.Signer) { Area = new PdfRectangle(50, 40, 250, 100) });
+
+        using var document = PdfDocument.Open(signed);
+        Assert.True(document.TryGetForm(out var form));
+        var field = Assert.Single(form.Fields);
+        Assert.Equal(new[] { crop.Left + 50, crop.Bottom + 40, crop.Left + 250, crop.Bottom + 100 }, Rectangle(field));
+    }
+
     [Theory]
     [InlineData(90)]
     [InlineData(180)]

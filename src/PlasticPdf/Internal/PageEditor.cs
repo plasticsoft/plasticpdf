@@ -70,7 +70,7 @@ internal sealed class PageEditor
             var isPage = dictionary.TryGet(NameToken.Type, out NameToken type) ? type == NameToken.Page : kids is null;
             if (isPage)
             {
-                pages.Add(new EditablePage(this, objects, node.Data, inherited));
+                pages.Add(new EditablePage(this, objects, node.Data, inherited, pages.Count + 1));
                 continue;
             }
 

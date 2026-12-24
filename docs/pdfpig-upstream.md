@@ -16,6 +16,7 @@ State checked: PdfPig master `d6339bc` (2026-12-05).
 | 3 | **Document information in incremental updates**: `PdfIncrementalUpdateBuilder.SetDocumentInformation(DictionaryToken)`, without XMP synchronization (in preparation) | Changing metadata of a document that has no `/Info` yet. | `/Root` and `/Info` are copied from the previous trailer. |
 | 3b | **Object reference of form fields**: the reference of a field's dictionary on `AcroFieldBase`, and fully qualified names | Filling and flattening forms replaces field and widget objects. PlasticPdf walks `/Fields` itself to find the references. | `AcroFieldBase.Dictionary` is public, its reference is not. |
 | 3c | **`PdfRectangle.Rotation` of a point**: 0 instead of -90 | A rectangle without width and height has no direction; `GetT()` falls back to the left side, which has no length either. PlasticPdf works around it for stamp areas. | Returns -90 for `new PdfRectangle(p, p)`. |
+| 3d | **Inherit the crop box from the page tree**: a `/CropBox` of a `/Pages` node applies to its pages, like `/MediaBox` and `/Rotate` | Viewers show the inherited crop box, while PdfPig gives letters, words and `Page.CropBox` of such pages relative to the media box. PlasticPdf maps stamp and signature areas back with PdfPig's crop box, so they land on the text PdfPig found before and after a fix. | Only the page's own `/CropBox` is read; an inherited one is ignored. |
 
 ## Medium: writing onto existing pages
 
