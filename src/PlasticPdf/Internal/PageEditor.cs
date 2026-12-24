@@ -37,7 +37,7 @@ internal sealed class PageEditor
                 throw new NotSupportedException($"Page {pageNumber} has no page object, so the document cannot be edited.");
             }
 
-            pages.Add(new EditablePage(this, objects, node.Reference, ReadInherited(node)));
+            pages.Add(new EditablePage(this, objects, node.Reference, ReadInherited(node), pageNumber));
         }
     }
 

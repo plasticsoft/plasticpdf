@@ -46,6 +46,23 @@ internal static class TestDocuments
         return builder.Build();
     }
 
+    /// <summary>Gives the root of the page tree a crop box, which its pages inherit.</summary>
+    public static byte[] WithInheritedCropBox(byte[] input, PdfRectangle crop)
+    {
+        using var document = PdfDocument.Open(input);
+        var builder = new PdfIncrementalUpdateBuilder(document);
+        var pages = (IndirectReferenceToken)document.Structure.Catalog.CatalogDictionary.Data[NameToken.Pages];
+        var root = (DictionaryToken)document.Structure.GetObject(pages.Data).Data;
+        builder.ReplaceObject(pages.Data, root.With(NameToken.CropBox, new ArrayToken(
+        [
+            new NumericToken(crop.Left),
+            new NumericToken(crop.Bottom),
+            new NumericToken(crop.Right),
+            new NumericToken(crop.Top),
+        ])));
+        return builder.Build();
+    }
+
     /// <summary>Gives the document XMP metadata, for example a PDF/A identification.</summary>
     public static byte[] WithXmpMetadata(byte[] input, string xml)
     {

@@ -103,6 +103,8 @@ internal sealed class StampRenderer(ObjectAccess objects)
         TransformationMatrix frameToVisible;
         if (stamp.Area is { } area)
         {
+            // The area is in PdfPig's coordinates, so it is mapped back as PdfPig mapped it.
+            (crop, rotation) = page.PdfPigView;
             (frameWidth, frameHeight) = (area.Width, area.Height);
             frameToVisible = TransformationMatrix.GetRotationMatrix(GetRotation(area))
                 .Multiply(TransformationMatrix.GetTranslationMatrix(area.BottomLeft.X, area.BottomLeft.Y));

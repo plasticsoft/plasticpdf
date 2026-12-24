@@ -88,10 +88,23 @@ public sealed class ChromiumRenderOptions
     /// Set a filter whenever the HTML is not fully trusted, because the browser loads what the HTML references even
     /// with JavaScript turned off, including internal addresses; see <see cref="RequestFilters"/>. WebSocket
     /// connections of scripts are not filtered, so also turn off <see cref="EnableJavaScript"/> for untrusted HTML.
-    /// Local files that PlasticPdf serves the page (from the folder of an HTML file, a local base folder or a zip
-    /// file) are not filtered; they are limited to that folder or zip file.
+    /// Local files that PlasticPdf serves the page (from the folder of an HTML file, a local base folder,
+    /// <see cref="LocalRoot"/> or a zip file) are not filtered; they are limited to that folder or zip file.
     /// </remarks>
     public Func<Uri, bool>? RequestFilter { get; set; }
+
+    /// <summary>
+    /// A folder whose files a local page may load, including those in its subfolders, for pages that link outside
+    /// their own folder, for example to <c>../css/style.css</c>. It must contain the HTML or Markdown file, or the
+    /// local base folder. Default: <c>null</c>, a page may load the files of its own folder and its subfolders.
+    /// </summary>
+    /// <remarks>
+    /// Applies to HTML and Markdown files, <c>file:</c> URLs and to HTML, Markdown and XML with a local base folder.
+    /// A zip file always serves its own entries. A file outside the folder is not loaded, without an error: the PDF is
+    /// created without it. Choose the smallest folder that holds what the page needs, as the page can load any file
+    /// in it.
+    /// </remarks>
+    public string? LocalRoot { get; set; }
 
     /// <summary>Runs the page's JavaScript. Default: <c>true</c>. Turn it off for untrusted HTML.</summary>
     public bool EnableJavaScript { get; set; } = true;

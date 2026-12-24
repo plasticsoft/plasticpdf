@@ -9,37 +9,49 @@ internal sealed class EditablePage
     private readonly PageEditor owner;
     private readonly ObjectAccess objects;
     private readonly IReadOnlyDictionary<NameToken, IToken> inherited;
+    private (PdfRectangle CropBox, int Rotation)? pdfPigView;
 
-    public EditablePage(PageEditor owner, ObjectAccess objects, IndirectReference reference, IReadOnlyDictionary<NameToken, IToken> inherited)
+    public EditablePage(PageEditor owner, ObjectAccess objects, IndirectReference reference, IReadOnlyDictionary<NameToken, IToken> inherited, int pageNumber)
     {
         this.owner = owner;
         this.objects = objects;
         this.inherited = inherited;
         Reference = reference;
+        PageNumber = pageNumber;
     }
 
     public IndirectReference Reference { get; }
+
+    public int PageNumber { get; }
 
     /// <summary>The page dictionary including the changes made so far.</summary>
     public DictionaryToken Dictionary =>
         objects.Get(Reference) as DictionaryToken ?? throw new InvalidOperationException($"The page object {Reference} is not a dictionary.");
 
     /// <summary>The rotation in degrees clockwise, normalized to 0, 90, 180 or 270.</summary>
-    public int Rotation
-    {
-        get
-        {
-            var value = objects.Resolve<NumericToken>(GetInheritable(NameToken.Rotate))?.Int ?? 0;
-            return ((value % 360) + 360) % 360 / 90 * 90;
-        }
-    }
+    public int Rotation => Normalize(objects.Resolve<NumericToken>(GetInheritable(NameToken.Rotate))?.Int ?? 0);
 
     public PdfRectangle MediaBox => ReadRectangle(GetInheritable(NameToken.MediaBox)) ?? new PdfRectangle(0, 0, 612, 792);
 
     /// <summary>The visible area: the crop box, or the media box when there is none.</summary>
     public PdfRectangle CropBox => ReadRectangle(GetInheritable(NameToken.CropBox)) ?? MediaBox;
 
+    /// <summary>
+    /// The visible area and rotation PdfPig gives the coordinates of letters, words and images in, so that an area
+    /// PdfPig found is mapped back to user space as PdfPig mapped it. They differ from <see cref="CropBox"/> when the
+    /// crop box is inherited from the page tree, which PdfPig does not do yet (docs/pdfpig-upstream.md, 3d).
+    /// </summary>
+    public (PdfRectangle CropBox, int Rotation) PdfPigView => pdfPigView ??= ReadPdfPigView();
+
     public void Update(DictionaryToken dictionary) => objects.Replace(Reference, dictionary);
+
+    private (PdfRectangle CropBox, int Rotation) ReadPdfPigView()
+    {
+        var page = objects.Document.GetPage(PageNumber);
+        return (page.CropBox.Bounds, Normalize(page.Rotation.Value));
+    }
+
+    private static int Normalize(int degrees) => ((degrees % 360) + 360) % 360 / 90 * 90;
 
     /// <summary>Adds a resource to the page's own resource dictionary and returns the name it was given.</summary>
     /// <param name="category">The resource category, for example <c>Font</c> or <c>ExtGState</c>.</param>

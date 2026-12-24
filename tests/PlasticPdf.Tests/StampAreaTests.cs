@@ -35,6 +35,24 @@ public sealed class StampAreaTests
         Assert.Equal(word.Centroid.Y, stamp.Centroid.Y, 2.0);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(90)]
+    public void ApplyStamp_InTheAreaOfAWord_OnAPageThatInheritsItsCropBox_IsCenteredOnTheWord(int rotation)
+    {
+        // PdfPig gives the word relative to the media box, as it does not inherit the crop box yet; the stamp must be
+        // mapped back the same way to land on the word.
+        var input = TestDocuments.WithInheritedCropBox(TestDocuments.WithPages(1), new PdfRectangle(30, 40, 560, 800));
+        var rotated = Edit(input, e => e.SetPageRotation(1, rotation));
+        var word = FindWord(rotated, "Body");
+
+        var result = Edit(rotated, e => e.ApplyStamp(new TextStamp("XX") { Area = word }));
+
+        var stamp = Bounds(StampLetters(result));
+        Assert.Equal(word.Centroid.X, stamp.Centroid.X, 0.5);
+        Assert.Equal(word.Centroid.Y, stamp.Centroid.Y, 2.0);
+    }
+
     [Fact]
     public void ApplyStamp_AtAPoint_PutsTheAlignedSideThere()
     {
