@@ -2,10 +2,10 @@
 
 Which library covers which feature that commercial HTML-to-PDF/PDF-editing libraries advertise.
 The feature list was compiled from the **public documentation** of commercial PDF libraries (features pages, how-to index, API reference)
-on 2026-12-09; see [CONTRIBUTING.md](../CONTRIBUTING.md) for the clean-room rules.
+on 2026-12-09 and updated on 2026-12-24; see [CONTRIBUTING.md](../CONTRIBUTING.md) for the clean-room rules.
 
-PdfPig was checked at the stable release **0.1.16** (2026-08-22) and at **master** (`d6339bc`, 2026-12-05,
-published as nightly `0.1.17-alpha-202612060029-d6339`).
+PdfPig was checked at the stable release **0.1.16** (2026-08-22) and at **master** (`292ccd9`, 2026-12-23,
+published as nightly `0.1.17-alpha-202612240023-292cc`).
 
 ## Legend
 
@@ -62,6 +62,7 @@ published as nightly `0.1.17-alpha-202612060029-d6339`).
 | PDF page as background or foreground of other pages | ⬆ Upstream, then 🛠 PlasticPdf | Page import as form XObject. |
 | Draw text, lines, rectangles, images on existing pages | **PdfPig** / ⬆ Upstream | Today via `PdfDocumentBuilder.AddPage(document, n)` (rebuilds the document); in place as an incremental update → upstream. |
 | Find and replace text | 🛠 PlasticPdf | Text located with PdfPig's letters; content stream rewrite. |
+| Move, scale or remove single objects of a page (text, images, paths) | 🛠 PlasticPdf (later) + ⬆ Upstream | Content stream rewrite; removal shares the region-based content removal with redaction. |
 | Redact text and regions | 🛠 PlasticPdf + ⬆ Upstream | True removal needs region-based content removal and a full rewrite so the old revision is gone. |
 | List fonts of a document | **PdfPig** | Via pages' letters and resources. Adding/embedding fonts → ⬆. |
 
@@ -102,6 +103,10 @@ published as nightly `0.1.17-alpha-202612060029-d6339`).
 | Remove a password | **PdfPig** (partly) / ⬆ Upstream | `PdfDocumentBuilder` writes unencrypted copies of pages; a faithful copy needs the full rewrite. |
 | Edit encrypted documents incrementally | ⬆ Upstream | `PdfIncrementalUpdateBuilder` rejects encrypted documents. |
 | Sign (PKCS#12/X509, PAdES, RFC 3161 timestamp, visible signature) | ✅ PlasticPdf | `PdfEditor.Sign(PdfSignature)`: PAdES B-B (`ETSI.CAdES.detached`, signing-certificate-v2) or `adbe.pkcs7.detached`; SHA-256/384/512; intermediate certificates; B-T with an RFC 3161 time stamp server (.NET 8+); invisible or visible with text. Incremental update + `System.Security.Cryptography.Pkcs`; the placeholders are filled after PdfPig wrote the update. |
+| Sign with a key kept elsewhere (HSM, smart card, cloud key service) | 🛠 PlasticPdf | `CmsSigner` takes the private key separately from the certificate; `PdfSignature` still requires a certificate with its private key. |
+| Sign in two steps (prepare the document, add a signature created elsewhere later) | 🛠 PlasticPdf | Builds on the placeholders `PdfEditor.Sign` already writes. |
+| Sign an existing, empty signature field | 🛠 PlasticPdf | Today `PdfEditor.Sign` always adds a field and refuses names that are taken. |
+| Time stamp servers that require a login | 🛠 PlasticPdf | |
 | Certification signatures (DocMDP), long-term validation (PAdES B-LT/B-LTA: DSS, document time stamps) | 🛠 PlasticPdf | |
 | Verify signatures, detect changes after signing | 🛠 PlasticPdf | Uses `Structure.LocateDictionaryValue` and `Structure.Revisions` (PdfPig master). |
 | Remove signatures | 🛠 PlasticPdf | |
@@ -133,6 +138,7 @@ published as nightly `0.1.17-alpha-202612060029-d6339`).
 | PDF/A-1a/1b/2a/2b/3a/3b for new documents | **PdfPig** | `PdfDocumentBuilder.ArchiveStandard`. |
 | Convert existing documents to PDF/A | 🛠 PlasticPdf (later) | Best effort; fonts that are not embedded need ⬆ font embedding. |
 | Keep PDF/A when editing | ✅ PlasticPdf (guard) / ⬆ Upstream | Changes that write text with standard fonts are refused for documents that claim PDF/A (`pdfaid:part` in XMP), unless `PdfEditor.AllowPdfAViolations` is set. Writing text into PDF/A documents needs ⬆ font embedding (item 4). |
+| Set the alternative text of images in existing documents | 🛠 PlasticPdf (later) | Only for tagged documents: `/Alt` of the figure in the structure tree. |
 | PDF/UA | 🛠 PlasticPdf.Chromium | Tagged output exists (`GenerateTaggedPdf`); PDF/UA identification and checks are open. |
 | ZUGFeRD / Factur-X (PDF/A-3 + invoice XML) | 🛠 PlasticPdf | Builds on PdfPig master's `AddEmbeddedFile` with relationship. |
 | Compress streams, object streams, drop unused objects | ⬆ Upstream | Belongs in PdfPig's writer. |

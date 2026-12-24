@@ -7,9 +7,9 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Core -->
-    <!-- Nightly of PdfPig master: PlasticPdf uses PdfIncrementalUpdateBuilder, Structure.Revisions and
-         Structure.LocateDictionaryValue, which are not in 0.1.16. Move to 0.1.17 once it is released. -->
-    <PackageVersion Include="PdfPig" Version="0.1.17-alpha-202612060029-d6339" />
+    <!-- Nightly of PdfPig master: PlasticPdf uses PdfIncrementalUpdateBuilder, Catalog.GetPageNode,
+         Structure.Revisions and Structure.LocateDictionaryValue, which are not in 0.1.16. Move to 0.1.17 once it is released. -->
+    <PackageVersion Include="PdfPig" Version="0.1.17-alpha-202612240023-292cc" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
 
     <!-- HTML to PDF -->

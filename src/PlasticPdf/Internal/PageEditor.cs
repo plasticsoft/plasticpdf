@@ -1,4 +1,5 @@
 using System.Text;
+using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Filters;
 using UglyToad.PdfPig.Tokens;
@@ -8,10 +9,6 @@ namespace PlasticPdf.Internal;
 /// <summary>
 /// Finds the page objects of the document so that they can be replaced in the update.
 /// </summary>
-/// <remarks>
-/// PdfPig's page tree (<c>Catalog.Pages</c>, <c>PageTreeNode</c> per page) is internal, and <c>Page</c> does not
-/// expose its object reference, so the <c>/Kids</c> tree is walked here. Candidate for PdfPig: a public page reference.
-/// </remarks>
 internal sealed class PageEditor
 {
     private static readonly NameToken[] InheritableKeys = [NameToken.Resources, NameToken.MediaBox, NameToken.CropBox, NameToken.Rotate];
@@ -25,18 +22,22 @@ internal sealed class PageEditor
     public PageEditor(ObjectAccess objects)
     {
         this.objects = objects;
-        var catalog = objects.Document.Structure.Catalog.CatalogDictionary;
-        if (!catalog.TryGet(NameToken.Pages, out var root) || root is not IndirectReferenceToken rootReference)
+        var references = new HashSet<IndirectReference>();
+        for (var pageNumber = 1; pageNumber <= objects.Document.NumberOfPages; pageNumber++)
         {
-            throw new NotSupportedException("The page tree of the document cannot be edited.");
-        }
+            var node = objects.Document.Structure.Catalog.GetPageNode(pageNumber);
+            if (!references.Add(node.Reference))
+            {
+                throw new NotSupportedException(
+                    $"Page {pageNumber} is the same object as an earlier page, so the pages cannot be edited separately.");
+            }
 
-        Walk(rootReference);
+            if (objects.Resolve<DictionaryToken>(new IndirectReferenceToken(node.Reference)) is null)
+            {
+                throw new NotSupportedException($"Page {pageNumber} has no page object, so the document cannot be edited.");
+            }
 
-        if (pages.Count != objects.Document.NumberOfPages)
-        {
-            throw new NotSupportedException(
-                $"The page tree has {pages.Count} pages where PdfPig found {objects.Document.NumberOfPages}; PdfPig may have repaired it, so it cannot be edited.");
+            pages.Add(new EditablePage(this, objects, node.Reference, ReadInherited(node)));
         }
     }
 
@@ -52,49 +53,22 @@ internal sealed class PageEditor
         return pages[pageNumber - 1];
     }
 
-    private void Walk(IndirectReferenceToken root)
+    /// <summary>The entries a page inherits, each from the nearest ancestor that has it.</summary>
+    private static Dictionary<NameToken, IToken> ReadInherited(PageTreeNode page)
     {
-        var visited = new HashSet<IndirectReference>();
-        var stack = new Stack<(IndirectReferenceToken Node, Dictionary<NameToken, IToken> Inherited)>();
-        stack.Push((root, []));
-
-        while (stack.Count > 0)
+        var inherited = new Dictionary<NameToken, IToken>();
+        for (var node = page.Parent; node is not null; node = node.Parent)
         {
-            var (node, inherited) = stack.Pop();
-            if (!visited.Add(node.Data) || objects.Resolve<DictionaryToken>(node) is not { } dictionary)
-            {
-                continue;
-            }
-
-            var kids = objects.Get<ArrayToken>(dictionary, NameToken.Kids);
-            var isPage = dictionary.TryGet(NameToken.Type, out NameToken type) ? type == NameToken.Page : kids is null;
-            if (isPage)
-            {
-                pages.Add(new EditablePage(this, objects, node.Data, inherited));
-                continue;
-            }
-
-            var childInherited = new Dictionary<NameToken, IToken>(inherited);
             foreach (var key in InheritableKeys)
             {
-                if (dictionary.TryGet(key, out var value))
+                if (!inherited.ContainsKey(key) && node.NodeDictionary.TryGet(key, out var value))
                 {
-                    childInherited[key] = value;
-                }
-            }
-
-            for (var i = (kids?.Length ?? 0) - 1; i >= 0; i--)
-            {
-                if (kids!.Data[i] is IndirectReferenceToken kid)
-                {
-                    stack.Push((kid, childInherited));
-                }
-                else
-                {
-                    throw new NotSupportedException("The page tree contains a page that is not an indirect object.");
+                    inherited[key] = value;
                 }
             }
         }
+
+        return inherited;
     }
 
     /// <summary>Makes sure the page's existing content is enclosed in q/Q, so that it cannot change the state added content starts with.</summary>
