@@ -298,6 +298,25 @@ public sealed class SigningTests
         Assert.Equal((width, height), (Math.Abs(matrix[0] * box[2]) + Math.Abs(matrix[2] * box[3]), Math.Abs(matrix[1] * box[2]) + Math.Abs(matrix[3] * box[3])));
     }
 
+    [Theory]
+    [InlineData(SignatureFormat.Pades, SignatureFormat.Pkcs7, "ETSI.CAdES.detached", SigningCertificateV2Oid, SigningTimeOid)]
+    [InlineData(SignatureFormat.Pkcs7, SignatureFormat.Pades, "adbe.pkcs7.detached", SigningTimeOid, SigningCertificateV2Oid)]
+    public async Task Sign_KeepsTheFormatItWasCalledWith(SignatureFormat format, SignatureFormat later, string subFilter, string expectedOid, string otherOid)
+    {
+        using var document = PdfDocument.Open(TestDocuments.WithPages(1));
+        var editor = new PdfEditor(document);
+        var signature = new PdfSignature(TestCertificates.Signer) { Format = format };
+        editor.Sign(signature);
+        signature.Format = later;
+
+        var signed = Assert.Single(ReadSignatures(await editor.BuildAsync(Token)));
+
+        Assert.Contains("/SubFilter /" + subFilter, signed.Dictionary);
+        var attributes = signed.Cms.SignerInfos[0].SignedAttributes.Cast<CryptographicAttributeObject>().Select(x => x.Oid.Value).ToList();
+        Assert.Contains(expectedOid, attributes);
+        Assert.DoesNotContain(otherOid, attributes);
+    }
+
     [Fact]
     public async Task Sign_AfterFlatteningTheForm_IsValid()
     {

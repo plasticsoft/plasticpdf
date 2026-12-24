@@ -64,7 +64,8 @@ public sealed class PdfSignature
     /// Some .NET libraries for such devices and services provide an object like that. If yours does not, derive a class
     /// from <see cref="RSA"/> or <see cref="ECDsa"/> that overrides <c>KeySize</c> and <c>SignHash</c>. For ECDSA,
     /// <c>SignHash</c> has to return r and s one after the other; some services, such as AWS KMS, answer with a DER
-    /// structure instead.
+    /// structure instead. Some also only sign with the hash the key is made for, for example SHA-384 with a P-384 key: set
+    /// <see cref="HashAlgorithm"/> to it.
     /// </para>
     /// <para>
     /// On Windows, also use this for a key in the certificate store that asks for a PIN, such as one on a smart card, and
@@ -153,7 +154,8 @@ public sealed class PdfSignature
 
     /// <summary>
     /// Where the signature is shown, in PdfPig's page coordinates (origin at the bottom left of the page as the
-    /// viewer shows it), so an area PdfPig found can be used. <c>null</c> (default): the signature is invisible.
+    /// viewer shows it), so an area PdfPig found can be used. They are those of the page as it was opened, also if it was
+    /// turned in the same edit. <c>null</c> (default): the signature is invisible.
     /// </summary>
     public PdfRectangle? Area { get; set; }
 

@@ -254,6 +254,10 @@ public sealed class PdfEditor
     /// this edit; one signature per edit.
     /// </summary>
     /// <param name="signature">The signature.</param>
+    /// <remarks>
+    /// Turn pages before signing: the text of a visible signature is upright for the rotation the page has when this is
+    /// called. If the page is turned later, the signature turns with it.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// The edit is already signed, the field name is taken, or the signature is visible and the document claims PDF/A
     /// (its text would use a font that is not embedded; invisible signatures keep PDF/A), see <see cref="AllowPdfAViolations"/>.
@@ -325,7 +329,7 @@ public sealed class PdfEditor
             Buffer.BlockCopy(pdf, 0, signed, 0, contents.Start);
             Buffer.BlockCopy(pdf, contents.End, signed, contents.Start, pdf.Length - contents.End);
 
-            var cms = await CmsSignature.CreateAsync(signed, pending.Signature, pending.SigningTime, cancellationToken).ConfigureAwait(false);
+            var cms = await CmsSignature.CreateAsync(signed, pending.Signature, pending.Format, pending.SigningTime, cancellationToken).ConfigureAwait(false);
             if (cms.Length <= pending.ContentsLength)
             {
                 PendingSignature.FillContents(pdf, contents, cms);

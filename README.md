@@ -119,7 +119,8 @@ File.WriteAllBytes("contract-signed.pdf", await editor.BuildAsync());
   `certificate.GetECDsaPrivateKey()`. With the certificate alone, .NET does not ask for the PIN and signing fails.
 - Some .NET libraries for such devices and services have no `RSA` or `ECDsa` object, among them those of AWS KMS and Google
   Cloud KMS. Then derive a class from `RSA` or `ECDsa` that overrides `KeySize` and `SignHash` and calls the service. For
-  ECDSA, it has to return r and s one after the other, not the DER structure these two services answer with.
+  ECDSA, it has to return r and s one after the other, not the DER structure these two services answer with. Set
+  `HashAlgorithm` to the hash the key is made for, for example SHA-384 for a P-384 key; the default is SHA-256.
 - RSA keys have to allow PKCS #1 v1.5 signatures.
 
 Separate keys need .NET 8 or later.

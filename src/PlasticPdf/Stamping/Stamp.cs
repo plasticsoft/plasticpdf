@@ -63,7 +63,8 @@ public abstract class Stamp
     /// <remarks>
     /// <para>
     /// The coordinates are those PdfPig gives letters, words and images: points, with the origin at the bottom left
-    /// of the page as the viewer shows it. So a stamp can be put onto or next to text PdfPig found, for example
+    /// of the page as the viewer shows it. They are those of the page as it was opened, also if it was turned in the
+    /// same edit. So a stamp can be put onto or next to text PdfPig found, for example
     /// <c>Area = word.BoundingBox</c> with <see cref="HorizontalAlignment"/> <see cref="Stamping.HorizontalAlignment.Center"/>.
     /// A rectangle without width and height is a point: the alignment says which side or corner of the stamp is put
     /// there.
