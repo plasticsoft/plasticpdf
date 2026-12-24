@@ -270,6 +270,55 @@ public sealed class ChromiumPdfRendererTests(BrowserFixture fixture) : IDisposab
     }
 
     [Fact]
+    public async Task RenderHtmlFile_WithALocalRoot_LoadsFilesOfTheRootAndNoOthers()
+    {
+        var site = Directory.CreateDirectory(Path.Combine(folder, "site")).FullName;
+        var docs = Directory.CreateDirectory(Path.Combine(site, "docs")).FullName;
+        Directory.CreateDirectory(Path.Combine(site, "css"));
+        File.WriteAllText(Path.Combine(folder, "secret.css"), ".x::after{content:'Secret'}");
+        File.WriteAllText(Path.Combine(site, "css", "style.css"), ".y::after{content:'SharedStyle'}");
+        var page = Path.Combine(docs, "page.html");
+        File.WriteAllText(page, "<link rel='stylesheet' href='../../secret.css'><link rel='stylesheet' href='../css/style.css'><p class='x'></p><p class='y'></p>");
+
+        var withoutRoot = Text(await fixture.Require().RenderHtmlFileAsync(page, cancellationToken: Token));
+        var withRoot = Text(await fixture.Require().RenderHtmlFileAsync(page, new ChromiumRenderOptions { LocalRoot = site }, Token));
+
+        Assert.DoesNotContain("SharedStyle", withoutRoot);
+        Assert.Contains("SharedStyle", withRoot);
+        Assert.DoesNotContain("Secret", withRoot);
+    }
+
+    [Fact]
+    public async Task RenderHtml_WithALocalRoot_ResolvesAgainstTheBaseFolder()
+    {
+        var docs = Directory.CreateDirectory(Path.Combine(folder, "docs", "guide")).FullName;
+        Directory.CreateDirectory(Path.Combine(folder, "images"));
+        File.WriteAllText(Path.Combine(folder, "images", "style.css"), ".x::after{content:'Ümlaut'}");
+        File.WriteAllText(Path.Combine(docs, "local.css"), ".y::after{content:'Own'}");
+        var html = "<link rel='stylesheet' href='../../images/style.css'><link rel='stylesheet' href='local.css'><p class='x'></p><p class='y'></p>";
+
+        var text = Text(await fixture.Require().RenderHtmlAsync(html, docs, new ChromiumRenderOptions { LocalRoot = folder }, Token));
+
+        Assert.Contains("Ümlaut", text);
+        Assert.Contains("Own", text);
+    }
+
+    [Fact]
+    public async Task RenderHtmlFile_WithALocalRootThatDoesNotContainIt_Throws()
+    {
+        var other = Directory.CreateDirectory(Path.Combine(folder, "other")).FullName;
+        var site = Directory.CreateDirectory(Path.Combine(folder, "site")).FullName;
+        var page = Path.Combine(site, "page.html");
+        File.WriteAllText(page, "<p>x</p>");
+
+        // A sibling whose name starts with the root's name is not inside it.
+        var similar = Directory.CreateDirectory(Path.Combine(folder, "sit")).FullName;
+
+        await Assert.ThrowsAsync<ArgumentException>(() => fixture.Require().RenderHtmlFileAsync(page, new ChromiumRenderOptions { LocalRoot = other }, Token));
+        await Assert.ThrowsAsync<ArgumentException>(() => fixture.Require().RenderHtmlFileAsync(page, new ChromiumRenderOptions { LocalRoot = similar }, Token));
+    }
+
+    [Fact]
     public async Task RenderHtml_WithNoNetwork_StillLoadsTheLocalFolder()
     {
         using var server = new TestServer(_ => (200, ".z::after{content:'Remote'}", null));
