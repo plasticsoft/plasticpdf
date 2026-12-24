@@ -5,18 +5,23 @@ does not offer (or only internally), the capability belongs in PdfPig. This list
 order in which they unblock the most PlasticPdf features. Each would be a separate pull request to
 [UglyToad/PdfPig](https://github.com/UglyToad/PdfPig), best discussed with the maintainers first.
 
-State checked: PdfPig master `d6339bc` (2026-12-05).
+State checked: PdfPig master `292ccd9` (2026-12-23). The numbers stay the same when an item is done, as other places refer to them.
 
 ## Small: API access to what PdfPig already has
 
 | # | Capability | Why | Today in PdfPig |
 |---|---|---|---|
-| 1 | **Object reference of a page**: a public `Catalog.GetPageNode(int)` returning the public `PageTreeNode` (in preparation) | Every edit of an existing page replaces the page object. PlasticPdf walks `/Kids` itself to find the references. | `Catalog.Pages` and `Pages.GetPageNode` are internal; `PageTreeNode.Reference` is public but unreachable. |
-| 2 | **Read back pending objects** of `PdfIncrementalUpdateBuilder`, e.g. `TryGetObject(IndirectReference, out IToken)` | Several edits of the same object (rotate, then stamp) must build on each other. PlasticPdf mirrors the replacements. | The pending objects are private. |
 | 3 | **Document information in incremental updates**: `PdfIncrementalUpdateBuilder.SetDocumentInformation(DictionaryToken)`, without XMP synchronization (in preparation) | Changing metadata of a document that has no `/Info` yet. | `/Root` and `/Info` are copied from the previous trailer. |
-| 3b | **Object reference of form fields**: the reference of a field's dictionary on `AcroFieldBase`, and fully qualified names | Filling and flattening forms replaces field and widget objects. PlasticPdf walks `/Fields` itself to find the references. | `AcroFieldBase.Dictionary` is public, its reference is not. |
+| 3b | **Fully qualified names of form fields**, and access to the parent of a `PdfTreeNode` | Filling and flattening forms finds fields by their full name (`address.city`) and replaces field and widget objects. PlasticPdf walks `/Fields` itself. | `Structure.EnumerateTree` with `PdfTreeRules.AcroForm` ([#1543](https://github.com/UglyToad/PdfPig/pull/1543)) gives the object references and inherited entries, but not the parent node or the full name; it reads the document without the pending changes of an update. |
 | 3c | **`PdfRectangle.Rotation` of a point**: 0 instead of -90 | A rectangle without width and height has no direction; `GetT()` falls back to the left side, which has no length either. PlasticPdf works around it for stamp areas. | Returns -90 for `new PdfRectangle(p, p)`. |
 | 3d | **Inherit the crop box from the page tree**: a `/CropBox` of a `/Pages` node applies to its pages, like `/MediaBox` and `/Rotate` | Viewers show the inherited crop box, while PdfPig gives letters, words and `Page.CropBox` of such pages relative to the media box. PlasticPdf maps stamp and signature areas back with PdfPig's crop box, so they land on the text PdfPig found before and after a fix. | Only the page's own `/CropBox` is read; an inherited one is ignored. |
+
+Done, in PdfPig master and used by PlasticPdf:
+
+| # | Capability | In PdfPig |
+|---|---|---|
+| 1 | Object reference of a page | `Catalog.GetPageNode(int)` ([#1571](https://github.com/UglyToad/PdfPig/pull/1571)) |
+| 2 | Read back pending objects of an incremental update | `PdfIncrementalUpdateBuilder.TryGetObject` ([#1572](https://github.com/UglyToad/PdfPig/pull/1572)) |
 
 ## Medium: writing onto existing pages
 
