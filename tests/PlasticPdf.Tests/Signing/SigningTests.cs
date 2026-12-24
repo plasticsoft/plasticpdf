@@ -19,6 +19,7 @@ public sealed class SigningTests
     private const string SigningCertificateV2Oid = "1.2.840.113549.1.9.16.2.47";
     private const string SigningTimeOid = "1.2.840.113549.1.9.5";
     private const string TimestampTokenOid = "1.2.840.113549.1.9.16.2.14";
+    private const string ECDsaWithSha256Oid = "1.2.840.10045.4.3.2";
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -268,16 +269,51 @@ public sealed class SigningTests
         Assert.Throws<InvalidOperationException>(() => editor.Sign(new PdfSignature(TestCertificates.Signer)));
     }
 
+    [Theory]
+    [InlineData("SHA256", ECDsaWithSha256Oid)]
+    [InlineData("SHA384", "1.2.840.10045.4.3.3")]
+    [InlineData("SHA512", "1.2.840.10045.4.3.4")]
+    public async Task Sign_WithAnECDsaCertificate_NamesTheAlgorithmWithItsHash(string hashAlgorithm, string expectedOid)
+    {
+        var signed = await SignAsync(TestDocuments.WithPages(1), new PdfSignature(TestCertificates.ECDsaSigner)
+        {
+            HashAlgorithm = new HashAlgorithmName(hashAlgorithm),
+        });
+
+        var cms = ReadSignatures(signed).Single().Cms;
+        cms.CheckSignature(verifySignatureOnly: true);
+        Assert.Equal(expectedOid, cms.SignerInfos[0].SignatureAlgorithm.Value);
+        Assert.Equal(TestCertificates.ECDsaSigner.Thumbprint, cms.SignerInfos[0].Certificate!.Thumbprint);
+    }
+
     [Fact]
     public void PdfSignature_RejectsACertificateWithoutPrivateKey()
     {
-#if NET9_0_OR_GREATER
-        using var publicOnly = X509CertificateLoader.LoadCertificate(TestCertificates.Signer.RawData);
-#else
-        using var publicOnly = new X509Certificate2(TestCertificates.Signer.RawData);
-#endif
+        using var publicOnly = TestCertificates.WithoutPrivateKey(TestCertificates.Signer);
 
         Assert.Throws<ArgumentException>(() => new PdfSignature(publicOnly));
+    }
+
+    [Fact]
+    public void PdfSignature_RejectsKeysThatCannotSign()
+    {
+        using var certificate = TestCertificates.WithoutPrivateKey(TestCertificates.Signer);
+        using var keyExchange = ECDiffieHellman.Create();
+
+        Assert.Throws<ArgumentException>(() => new PdfSignature(certificate, keyExchange));
+        Assert.Throws<ArgumentNullException>(() => new PdfSignature(certificate, null!));
+    }
+
+    [Fact]
+    public void PdfSignature_RejectsCertificatesThatAreNotForTheKindOfKey()
+    {
+        using var keyAgreement = TestCertificates.CreateForKeyAgreement();
+        using var rsaKey = TestCertificates.Signer.GetRSAPrivateKey()!;
+        using var ecdsaKey = TestCertificates.ECDsaSigner.GetECDsaPrivateKey()!;
+
+        Assert.Throws<ArgumentException>(() => new PdfSignature(TestCertificates.ECDsaSigner, rsaKey));
+        Assert.Throws<ArgumentException>(() => new PdfSignature(TestCertificates.Signer, ecdsaKey));
+        Assert.Throws<ArgumentException>(() => new PdfSignature(keyAgreement, ecdsaKey));
     }
 
     [Fact]
@@ -301,7 +337,113 @@ public sealed class SigningTests
 
         Assert.Throws<PlatformNotSupportedException>(() => editor.Sign(new PdfSignature(TestCertificates.Signer) { TimestampServer = new Uri("http://127.0.0.1/") }));
     }
+
+    [Fact]
+    public void Sign_WithASeparateKey_IsNotSupportedOnNetFramework()
+    {
+        using var certificate = TestCertificates.WithoutPrivateKey(TestCertificates.Signer);
+        using var key = TestCertificates.Signer.GetRSAPrivateKey()!;
+        using var document = PdfDocument.Open(TestDocuments.WithPages(1));
+        var editor = new PdfEditor(document);
+
+        Assert.Throws<PlatformNotSupportedException>(() => editor.Sign(new PdfSignature(certificate, key)));
+    }
 #else
+    [Theory]
+    [InlineData(SignatureFormat.Pades, "SHA256")]
+    [InlineData(SignatureFormat.Pkcs7, "SHA512")]
+    public async Task Sign_WithASeparateRsaKey_AsksItOnceForTheSignature(SignatureFormat format, string hashAlgorithm)
+    {
+        using var certificate = TestCertificates.WithoutPrivateKey(TestCertificates.Signer);
+        using var key = new RemoteRsa(TestCertificates.Signer.GetRSAPrivateKey()!);
+
+        var signed = await SignAsync(TestDocuments.WithPages(1), new PdfSignature(certificate, key)
+        {
+            Format = format,
+            HashAlgorithm = new HashAlgorithmName(hashAlgorithm),
+        });
+
+        Assert.Equal(1, key.SignatureCount);
+        var signature = ReadSignatures(signed).Single();
+        signature.Cms.CheckSignature(verifySignatureOnly: true);
+        Assert.Equal(certificate.Thumbprint, signature.Cms.SignerInfos[0].Certificate!.Thumbprint);
+        Assert.Contains("/Name (PlasticPdf Test Signer)", signature.Dictionary);
+    }
+
+    [Fact]
+    public async Task Sign_WithASeparateECDsaKey_AsksItOnceForTheSignature()
+    {
+        using var certificate = TestCertificates.WithoutPrivateKey(TestCertificates.ECDsaSigner);
+        using var key = new RemoteECDsa(TestCertificates.ECDsaSigner.GetECDsaPrivateKey()!);
+
+        var signed = await SignAsync(TestDocuments.WithPages(1), new PdfSignature(certificate, key));
+
+        Assert.Equal(1, key.SignatureCount);
+        var cms = ReadSignatures(signed).Single().Cms;
+        cms.CheckSignature(verifySignatureOnly: true);
+        Assert.Equal(ECDsaWithSha256Oid, cms.SignerInfos[0].SignatureAlgorithm.Value);
+    }
+
+    [Fact]
+    public async Task Sign_WithTheKeyOfAnotherCertificate_SaysSo()
+    {
+        using var certificate = TestCertificates.WithoutPrivateKey(TestCertificates.Signer);
+        using var key = new RemoteRsa(TestCertificates.Chain.Signer.GetRSAPrivateKey()!);
+
+        var exception = await Assert.ThrowsAsync<CryptographicException>(
+            () => SignAsync(TestDocuments.WithPages(1), new PdfSignature(certificate, key)));
+
+        Assert.Contains("the key belongs to the certificate", exception.Message);
+        Assert.Contains(exception.InnerException!.Message, exception.Message);
+    }
+
+    [Fact]
+    public async Task Sign_WithAnECDsaKeyThatReturnsDer_ReportsTheInvalidSignature()
+    {
+        using var certificate = TestCertificates.WithoutPrivateKey(TestCertificates.ECDsaSigner);
+        using var key = new RemoteECDsa(TestCertificates.ECDsaSigner.GetECDsaPrivateKey()!) { ReturnsDer = true };
+
+        await Assert.ThrowsAsync<CryptographicException>(() => SignAsync(TestDocuments.WithPages(1), new PdfSignature(certificate, key)));
+    }
+
+    [Fact]
+    public async Task Sign_WithTheECDsaKeyOfAnotherCertificateAndOfUnknownSize_SaysSo()
+    {
+        using var certificate = TestCertificates.WithoutPrivateKey(TestCertificates.ECDsaSigner);
+        using var key = new RemoteECDsa(ECDsa.Create(ECCurve.NamedCurves.nistP256)) { ReportsSize = false };
+
+        var exception = await Assert.ThrowsAsync<CryptographicException>(
+            () => SignAsync(TestDocuments.WithPages(1), new PdfSignature(certificate, key)));
+
+        Assert.Contains("the key belongs to the certificate", exception.Message);
+    }
+
+    [Fact]
+    public async Task Sign_WhenTheKeyFailsWithAnErrorCode_PassesTheErrorOn()
+    {
+        const int CancelledByTheUser = unchecked((int)0x8010006E);
+        using var certificate = TestCertificates.WithoutPrivateKey(TestCertificates.Signer);
+        using var key = new RemoteRsa(TestCertificates.Signer.GetRSAPrivateKey()!) { Error = new CryptographicException(CancelledByTheUser) };
+
+        var exception = await Assert.ThrowsAsync<CryptographicException>(
+            () => SignAsync(TestDocuments.WithPages(1), new PdfSignature(certificate, key)));
+
+        Assert.Same(key.Error, exception);
+    }
+
+    [Fact]
+    public async Task Sign_WithASeparateKeyAndALargeTimestamp_SignsAgainWithTheSameKey()
+    {
+        using var server = new TestTimestampServer(extraCertificates: 20);
+        using var certificate = TestCertificates.WithoutPrivateKey(TestCertificates.Signer);
+        using var key = new RemoteRsa(TestCertificates.Signer.GetRSAPrivateKey()!);
+
+        var signed = await SignAsync(TestDocuments.WithPages(1), new PdfSignature(certificate, key) { TimestampServer = server.Url });
+
+        Assert.Equal(2, key.SignatureCount);
+        ReadSignatures(signed).Single().Cms.CheckSignature(verifySignatureOnly: true);
+    }
+
     [Fact]
     public async Task Sign_WithTimestampServer_AddsASignatureTimestamp()
     {
