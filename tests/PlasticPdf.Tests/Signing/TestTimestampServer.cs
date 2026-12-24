@@ -23,9 +23,7 @@ internal sealed class TestTimestampServer : IDisposable
     /// <param name="extraCertificates">Certificates the token carries in addition, to make it large.</param>
     public TestTimestampServer(int extraCertificates = 0)
     {
-        this.extraCertificates = Enumerable.Range(0, extraCertificates)
-            .Select(i => TestCertificates.CreateSelfSigned($"CN=PlasticPdf Filler {i}"))
-            .ToArray();
+        this.extraCertificates = TestCertificates.CreateFillers(extraCertificates);
 
         var probe = new TcpListener(IPAddress.Loopback, 0);
         probe.Start();

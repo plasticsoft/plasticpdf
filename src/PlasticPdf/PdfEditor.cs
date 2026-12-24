@@ -280,12 +280,20 @@ public sealed class PdfEditor
 
     /// <summary>Writes the original document followed by the incremental update.</summary>
     /// <returns>The bytes of the edited document.</returns>
-    /// <remarks>With a signature that uses a time stamp server, this waits for it; prefer <see cref="BuildAsync(CancellationToken)"/>.</remarks>
+    /// <remarks>
+    /// With a signature that uses a time stamp server, this waits for it; prefer <see cref="BuildAsync(CancellationToken)"/>.
+    /// Prefer that also if the private key needs the UI thread, for example to ask for a PIN: here, the key signs on
+    /// another thread while the calling thread waits.
+    /// </remarks>
     public byte[] Build() => signature is null ? builder.Build() : Task.Run(() => BuildAsync()).GetAwaiter().GetResult();
 
     /// <summary>Writes the original document followed by the incremental update to a stream.</summary>
     /// <param name="output">The stream to write to.</param>
-    /// <remarks>With a signature that uses a time stamp server, this waits for it; prefer <see cref="BuildAsync(Stream, CancellationToken)"/>.</remarks>
+    /// <remarks>
+    /// With a signature that uses a time stamp server, this waits for it; prefer <see cref="BuildAsync(Stream, CancellationToken)"/>.
+    /// Prefer that also if the private key needs the UI thread, for example to ask for a PIN: here, the key signs on
+    /// another thread while the calling thread waits.
+    /// </remarks>
     public void Build(Stream output)
     {
         if (signature is null)
