@@ -305,6 +305,18 @@ public sealed class SigningTests
     }
 
     [Fact]
+    public void PdfSignature_RejectsCertificatesThatAreNotForTheKindOfKey()
+    {
+        using var keyAgreement = TestCertificates.CreateForKeyAgreement();
+        using var rsaKey = TestCertificates.Signer.GetRSAPrivateKey()!;
+        using var ecdsaKey = TestCertificates.ECDsaSigner.GetECDsaPrivateKey()!;
+
+        Assert.Throws<ArgumentException>(() => new PdfSignature(TestCertificates.ECDsaSigner, rsaKey));
+        Assert.Throws<ArgumentException>(() => new PdfSignature(TestCertificates.Signer, ecdsaKey));
+        Assert.Throws<ArgumentException>(() => new PdfSignature(keyAgreement, ecdsaKey));
+    }
+
+    [Fact]
     public void Build_WithoutAsync_SignsToo()
     {
         using var document = PdfDocument.Open(TestDocuments.WithPages(1));
@@ -382,6 +394,41 @@ public sealed class SigningTests
             () => SignAsync(TestDocuments.WithPages(1), new PdfSignature(certificate, key)));
 
         Assert.Contains("the key belongs to the certificate", exception.Message);
+        Assert.Contains(exception.InnerException!.Message, exception.Message);
+    }
+
+    [Fact]
+    public async Task Sign_WithAnECDsaKeyThatReturnsDer_ReportsTheInvalidSignature()
+    {
+        using var certificate = TestCertificates.WithoutPrivateKey(TestCertificates.ECDsaSigner);
+        using var key = new RemoteECDsa(TestCertificates.ECDsaSigner.GetECDsaPrivateKey()!) { ReturnsDer = true };
+
+        await Assert.ThrowsAsync<CryptographicException>(() => SignAsync(TestDocuments.WithPages(1), new PdfSignature(certificate, key)));
+    }
+
+    [Fact]
+    public async Task Sign_WithTheECDsaKeyOfAnotherCertificateAndOfUnknownSize_SaysSo()
+    {
+        using var certificate = TestCertificates.WithoutPrivateKey(TestCertificates.ECDsaSigner);
+        using var key = new RemoteECDsa(ECDsa.Create(ECCurve.NamedCurves.nistP256)) { ReportsSize = false };
+
+        var exception = await Assert.ThrowsAsync<CryptographicException>(
+            () => SignAsync(TestDocuments.WithPages(1), new PdfSignature(certificate, key)));
+
+        Assert.Contains("the key belongs to the certificate", exception.Message);
+    }
+
+    [Fact]
+    public async Task Sign_WhenTheKeyFailsWithAnErrorCode_PassesTheErrorOn()
+    {
+        const int CancelledByTheUser = unchecked((int)0x8010006E);
+        using var certificate = TestCertificates.WithoutPrivateKey(TestCertificates.Signer);
+        using var key = new RemoteRsa(TestCertificates.Signer.GetRSAPrivateKey()!) { Error = new CryptographicException(CancelledByTheUser) };
+
+        var exception = await Assert.ThrowsAsync<CryptographicException>(
+            () => SignAsync(TestDocuments.WithPages(1), new PdfSignature(certificate, key)));
+
+        Assert.Same(key.Error, exception);
     }
 
     [Fact]

@@ -105,8 +105,8 @@ The signature is a PAdES signature (`ETSI.CAdES.detached`) by default, or `adbe.
 covers the other changes of the same edit. Time stamps need .NET 8 or later.
 
 **If the private key is kept elsewhere**, in a hardware security module (HSM), on a smart card or in a cloud key service,
-pass it apart from the certificate: as the `RSA` or `ECDsa` object that the .NET library for the device or service
-provides. The key stays where it is and only signs a hash. With Azure Key Vault, for example:
+pass it apart from the certificate, as an `RSA` or `ECDsa` object that signs there. The key stays where it is and only
+signs a hash. With an RSA key in Azure Key Vault, for example:
 
 ```csharp
 using var key = cryptographyClient.CreateRSA();   // a CryptographyClient of Azure.Security.KeyVault.Keys
@@ -115,7 +115,14 @@ editor.Sign(new PdfSignature(certificate, key) { Reason = "Approved" });
 File.WriteAllBytes("contract-signed.pdf", await editor.BuildAsync());
 ```
 
-This needs .NET 8 or later.
+- For a smart card whose certificate is in the Windows certificate store, pass `certificate.GetRSAPrivateKey()` or
+  `certificate.GetECDsaPrivateKey()`. With the certificate alone, .NET does not ask for the PIN and signing fails.
+- Some .NET libraries for such devices and services have no `RSA` or `ECDsa` object, among them those of AWS KMS and Google
+  Cloud KMS. Then derive a class from `RSA` or `ECDsa` that overrides `KeySize` and `SignHash` and calls the service. For
+  ECDSA, it has to return r and s one after the other, not the DER structure these two services answer with.
+- RSA keys have to allow PKCS #1 v1.5 signatures.
+
+Separate keys need .NET 8 or later.
 
 ### Making scans searchable
 

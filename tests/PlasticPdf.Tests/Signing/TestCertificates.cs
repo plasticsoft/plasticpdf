@@ -55,6 +55,16 @@ internal static class TestCertificates
         }).ToArray();
     }
 
+    /// <summary>A certificate with an elliptic curve key that is for key agreement and not for signatures, without its private key.</summary>
+    public static X509Certificate2 CreateForKeyAgreement()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=PlasticPdf Test Key Agreement", key, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyAgreement, critical: true));
+        return request.Create(
+            request.SubjectName, X509SignatureGenerator.CreateForECDsa(key), DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1), new byte[] { 1 });
+    }
+
     private static X509Certificate2 CreateSelfSignedECDsa()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);

@@ -44,7 +44,8 @@ public sealed class PdfSignature
         if (!certificate.HasPrivateKey)
         {
             throw new ArgumentException(
-                "The certificate has no private key, so it cannot sign. If the key is kept elsewhere, pass it as well.", nameof(certificate));
+                "The certificate has no private key, so it cannot sign. If the key is kept elsewhere, pass it as well (needs .NET 8 or later).",
+                nameof(certificate));
         }
     }
 
@@ -55,14 +56,30 @@ public sealed class PdfSignature
     /// <param name="certificate">The signer's certificate. It need not have its private key.</param>
     /// <param name="privateKey">
     /// The private key that belongs to the certificate: an <see cref="RSA"/> or <see cref="ECDsa"/> object that signs
-    /// where the key is, as the .NET libraries for such devices and services provide it. It is only asked for the size of
-    /// the key and to sign a hash, so the key never has to leave its place. Do not dispose it before the document is built.
+    /// where the key is. It is only asked for the size of the key and to sign a hash, so the key never has to leave its
+    /// place. An RSA key has to allow PKCS #1 v1.5 signatures. Do not dispose it before the document is built.
     /// </param>
     /// <remarks>
+    /// <para>
+    /// Some .NET libraries for such devices and services provide an object like that. If yours does not, derive a class
+    /// from <see cref="RSA"/> or <see cref="ECDsa"/> that overrides <c>KeySize</c> and <c>SignHash</c>. For ECDSA,
+    /// <c>SignHash</c> has to return r and s one after the other; some services, such as AWS KMS, answer with a DER
+    /// structure instead.
+    /// </para>
+    /// <para>
+    /// On Windows, also use this for a key in the certificate store that asks for a PIN, such as one on a smart card, and
+    /// pass <c>certificate.GetRSAPrivateKey()</c> or <c>certificate.GetECDsaPrivateKey()</c>: with the certificate alone,
+    /// .NET does not ask for the PIN and signing fails.
+    /// </para>
+    /// <para>
     /// The key is used once per document. Only if the signature turns out larger than the room reserved for it, for
-    /// example with an unusually large time stamp, the document is written and signed a second time.
+    /// example with an unusually large time stamp, the document is written and signed a second time. A key object that
+    /// does not report the size of the key always signs twice.
+    /// </para>
     /// </remarks>
-    /// <exception cref="ArgumentException">The key is neither an RSA nor an ECDSA key.</exception>
+    /// <exception cref="ArgumentException">
+    /// The key is neither an RSA nor an ECDSA key, or the certificate is not for signatures with such a key.
+    /// </exception>
     public PdfSignature(X509Certificate2 certificate, AsymmetricAlgorithm privateKey)
     {
         Certificate = certificate ?? throw new ArgumentNullException(nameof(certificate));
@@ -71,12 +88,20 @@ public sealed class PdfSignature
         {
             throw new ArgumentException("Only RSA and ECDSA keys can sign.", nameof(privateKey));
         }
+
+        // .NET checks the signature with this key, and without it fails with a NullReferenceException after signing.
+        using AsymmetricAlgorithm? publicKey = privateKey is RSA ? certificate.GetRSAPublicKey() : certificate.GetECDsaPublicKey();
+        if (publicKey is null)
+        {
+            throw new ArgumentException(
+                $"The certificate is not for {(privateKey is RSA ? "RSA (PKCS #1 v1.5)" : "ECDSA")} signatures.", nameof(certificate));
+        }
     }
 
     /// <summary>The signer's certificate.</summary>
     public X509Certificate2 Certificate { get; }
 
-    /// <summary>The private key if it is kept apart from the certificate; <c>null</c> if the certificate has it.</summary>
+    /// <summary>The private key given apart from the certificate; <c>null</c> if the certificate's own key signs.</summary>
     public AsymmetricAlgorithm? PrivateKey { get; }
 
     /// <summary>

@@ -1,3 +1,4 @@
+#if !NETFRAMEWORK
 using System.Security.Cryptography;
 
 namespace PlasticPdf.Tests.Signing;
@@ -10,12 +11,15 @@ internal sealed class RemoteRsa(RSA key) : RSA
     /// <summary>How often the key was asked for a signature.</summary>
     public int SignatureCount { get; private set; }
 
+    /// <summary>The error the key answers with instead of a signature.</summary>
+    public Exception? Error { get; set; }
+
     public override int KeySize => key.KeySize;
 
     public override byte[] SignHash(byte[] hash, HashAlgorithmName hashAlgorithm, RSASignaturePadding padding)
     {
         SignatureCount++;
-        return key.SignHash(hash, hashAlgorithm, padding);
+        return Error is null ? key.SignHash(hash, hashAlgorithm, padding) : throw Error;
     }
 
     public override RSAParameters ExportParameters(bool includePrivateParameters) => throw new NotSupportedException();
@@ -39,12 +43,18 @@ internal sealed class RemoteECDsa(ECDsa key) : ECDsa
     /// <summary>How often the key was asked for a signature.</summary>
     public int SignatureCount { get; private set; }
 
-    public override int KeySize => key.KeySize;
+    /// <summary>Whether the key says how large it is, as .NET expects.</summary>
+    public bool ReportsSize { get; set; } = true;
+
+    /// <summary>Whether the key answers with a DER structure, as some services do, and not with r and s, as .NET expects.</summary>
+    public bool ReturnsDer { get; set; }
+
+    public override int KeySize => ReportsSize ? key.KeySize : 0;
 
     public override byte[] SignHash(byte[] hash)
     {
         SignatureCount++;
-        return key.SignHash(hash);
+        return ReturnsDer ? key.SignHash(hash, DSASignatureFormat.Rfc3279DerSequence) : key.SignHash(hash);
     }
 
     public override bool VerifyHash(byte[] hash, byte[] signature) => throw new NotSupportedException();
@@ -59,3 +69,4 @@ internal sealed class RemoteECDsa(ECDsa key) : ECDsa
         base.Dispose(disposing);
     }
 }
+#endif

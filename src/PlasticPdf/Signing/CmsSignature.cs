@@ -13,6 +13,9 @@ internal static class CmsSignature
     private const string SigningCertificateV2Oid = "1.2.840.113549.1.9.16.2.47";
     private const string TimestampTokenOid = "1.2.840.113549.1.9.16.2.14";
 
+    /// <summary>The <see cref="Exception.HResult"/> of a <see cref="CryptographicException"/> without an error code.</summary>
+    private const int NoErrorCode = unchecked((int)0x80131501);
+
     private static readonly Lazy<HttpClient> Http = new(() => new HttpClient { Timeout = TimeSpan.FromSeconds(60) });
 
     public static async Task<byte[]> CreateAsync(byte[] signedBytes, PdfSignature signature, DateTimeOffset signingTime, CancellationToken cancellationToken)
@@ -43,12 +46,18 @@ internal static class CmsSignature
         try
         {
             cms.ComputeSignature(signer);
+            if (signature.PrivateKey is not null)
+            {
+                // .NET does not check ECDSA signatures that are longer than the size of the key suggests, such as those in DER.
+                cms.CheckSignature(verifySignatureOnly: true);
+            }
         }
-        catch (CryptographicException exception) when (signature.PrivateKey is not null)
+        catch (CryptographicException exception) when (signature.PrivateKey is not null && exception.HResult == NoErrorCode)
         {
-            // .NET checks the signature with the certificate, but its message does not say that the key is the wrong one.
+            // The message of .NET does not say that the key may be the wrong one. Errors of the device, such as a cancelled
+            // PIN dialog, have an error code and pass unchanged.
             throw new CryptographicException(
-                $"Signing with the separate private key failed. Check that the key belongs to the certificate. {exception.Message}", exception);
+                $"Signing with the separate private key failed: {exception.Message} Check that the key belongs to the certificate.", exception);
         }
 
 #if NETSTANDARD2_0
