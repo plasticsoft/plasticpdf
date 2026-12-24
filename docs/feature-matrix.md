@@ -76,6 +76,7 @@ published as nightly `0.1.17-alpha-202612240023-292cc`).
 | Text of scans and images (OCR) | **PdfPig ecosystem** | Render pages with PdfPig.Rendering.Skia, recognize the text with [RapidOcrNet](https://github.com/BobLd/RapidOcrNet) (.NET 8 and later). |
 | Searchable PDFs from scans | ✅ PlasticPdf.Ocr | `PdfEditor.AddOcrTextLayer` adds what RapidOcrNet recognizes as invisible text: on pages without text, or on given pages where they have none. Scans that are turned or tilted; RapidOcrNet's models for Latin script or others. |
 | Invisible text layer from the results of any OCR engine | ✅ PlasticPdf | `PdfEditor.AddTextLayer` takes words with their areas, in any script; no font is embedded. PDFium and MuPDF do not find emoji (⬆ item 3a). |
+| Invisible text layer from hOCR files (written by Tesseract, for example) | 🛠 PlasticPdf | Reads the words and their areas for `PdfEditor.AddTextLayer`. PdfPig writes hOCR, but only reads ALTO 4 and PAGE 2019-07-15 (`AltoXmlTextExporter.Deserialize`, `PageXmlTextExporter.Deserialize`). |
 
 ## Rasterizing and other output formats
 
@@ -95,6 +96,7 @@ published as nightly `0.1.17-alpha-202612240023-292cc`).
 | Flatten forms | ✅ PlasticPdf | `PdfEditor.FlattenForm`: visible widget appearances into the page content, widgets and form removed; missing appearances (or `NeedAppearances`) are created from the values first. |
 | Flatten other annotations (comments, stamps, ink) | 🛠 PlasticPdf | Same mechanism as for widgets. |
 | Create new fields | 🛠 PlasticPdf (later) | |
+| Import and export form data and annotations as XFDF | 🛠 PlasticPdf | XML format, ISO 19444-1. PdfPig reads the fields and annotations, `PdfEditor.SetFieldValue` fills the fields. Importing annotations depends on adding them to existing documents, which is planned as well. |
 
 ## Security and signatures
 
@@ -107,6 +109,7 @@ published as nightly `0.1.17-alpha-202612240023-292cc`).
 | Sign (PKCS#12/X509, PAdES, RFC 3161 timestamp, visible signature) | ✅ PlasticPdf | `PdfEditor.Sign(PdfSignature)`: PAdES B-B (`ETSI.CAdES.detached`, signing-certificate-v2) or `adbe.pkcs7.detached`; SHA-256/384/512; intermediate certificates; B-T with an RFC 3161 time stamp server (.NET 8+); invisible or visible with text. Incremental update + `System.Security.Cryptography.Pkcs`; the placeholders are filled after PdfPig wrote the update. |
 | Sign with a key kept elsewhere (HSM, smart card, cloud key service) | ✅ PlasticPdf | `new PdfSignature(certificate, privateKey)` takes an `RSA` or `ECDsa` object, either from the .NET library for the device or service or a small class of your own that calls the service. Only a hash goes to the key; RSA keys have to allow PKCS #1 v1.5 signatures (.NET 8+). |
 | Sign in two steps (prepare the document, add a signature created elsewhere later) | 🛠 PlasticPdf | Builds on the placeholders `PdfEditor.Sign` already writes. |
+| Add an empty signature field for someone else to sign | 🛠 PlasticPdf | Field and widget as `PdfEditor.Sign` writes them, but without a signature. |
 | Sign an existing, empty signature field | 🛠 PlasticPdf | Today `PdfEditor.Sign` always adds a field and refuses names that are taken. |
 | Time stamp servers that require a login | 🛠 PlasticPdf | |
 | Certification signatures (DocMDP), long-term validation (PAdES B-LT/B-LTA: DSS, document time stamps) | 🛠 PlasticPdf | |
