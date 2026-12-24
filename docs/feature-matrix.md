@@ -73,7 +73,9 @@ published as nightly `0.1.17-alpha-202612240023-292cc`).
 | Text of the document, a page, page ranges; reading order | **PdfPig** | `Page.Text`, `GetWords`, DocumentLayoutAnalysis (`ContentOrderTextExtractor`, reading-order detectors). |
 | Text of optional content layers | **PdfPig** | `Page.GetOptionalContents()`. |
 | Images | **PdfPig** | `Page.GetImages()`, `IPdfImage.TryGetPng`. |
-| OCR, searchable PDFs from scans | **PdfPig ecosystem**, then 🛠 PlasticPdf (later) | Render pages with PdfPig.Rendering.Skia, recognize the text with [RapidOcrNet](https://github.com/BobLd/RapidOcrNet). PlasticPdf would add what is recognized as an invisible text layer; with standard fonts that covers Latin scripts, other scripts need ⬆ font embedding. RapidOcrNet targets .NET 8 and later. |
+| Text of scans and images (OCR) | **PdfPig ecosystem** | Render pages with PdfPig.Rendering.Skia, recognize the text with [RapidOcrNet](https://github.com/BobLd/RapidOcrNet) (.NET 8 and later). |
+| Searchable PDFs from scans | ✅ PlasticPdf.Ocr | `PdfEditor.AddOcrTextLayer` adds what RapidOcrNet recognizes as invisible text: on pages without text, or on given pages where they have none. Scans that are turned or tilted; RapidOcrNet's models for Latin script or others. |
+| Invisible text layer from the results of any OCR engine | ✅ PlasticPdf | `PdfEditor.AddTextLayer` takes words with their areas, in any script; no font is embedded. PDFium and MuPDF do not find emoji (⬆ item 3a). |
 
 ## Rasterizing and other output formats
 
@@ -137,7 +139,7 @@ published as nightly `0.1.17-alpha-202612240023-292cc`).
 |---|---|---|
 | PDF/A-1a/1b/2a/2b/3a/3b for new documents | **PdfPig** | `PdfDocumentBuilder.ArchiveStandard`. |
 | Convert existing documents to PDF/A | 🛠 PlasticPdf (later) | Best effort; fonts that are not embedded need ⬆ font embedding. |
-| Keep PDF/A when editing | ✅ PlasticPdf (guard) / ⬆ Upstream | Changes that write text with standard fonts are refused for documents that claim PDF/A (`pdfaid:part` in XMP), unless `PdfEditor.AllowPdfAViolations` is set. Writing text into PDF/A documents needs ⬆ font embedding (item 4). |
+| Keep PDF/A when editing | ✅ PlasticPdf (guard) / ⬆ Upstream | Changes that write text with standard fonts are refused for documents that claim PDF/A (`pdfaid:part` in XMP), unless `PdfEditor.AllowPdfAViolations` is set. Writing text into PDF/A documents needs ⬆ font embedding (item 4). Invisible text layers are allowed; levels a and u only accept characters of the Adobe Glyph List in them, so not Chinese or Japanese ones (⬆ item 3a). |
 | Set the alternative text of images in existing documents | 🛠 PlasticPdf (later) | Only for tagged documents: `/Alt` of the figure in the structure tree. |
 | PDF/UA | 🛠 PlasticPdf.Chromium | Tagged output exists (`GenerateTaggedPdf`); PDF/UA identification and checks are open. |
 | ZUGFeRD / Factur-X (PDF/A-3 + invoice XML) | 🛠 PlasticPdf | Builds on PdfPig master's `AddEmbeddedFile` with relationship. |

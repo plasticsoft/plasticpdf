@@ -9,6 +9,9 @@ internal sealed record PdfAIdentification(int Part, string? Conformance)
 {
     private const string Namespace = "http://www.aiim.org/pdfa/ns/id/";
 
+    /// <summary>Whether every character needs a Unicode value, as at the levels A and U.</summary>
+    public bool RequiresUnicode => Conformance?.ToUpperInvariant() is "A" or "U";
+
     public override string ToString() => $"PDF/A-{Part.ToString(CultureInfo.InvariantCulture)}{Conformance?.ToLowerInvariant()}";
 
     /// <summary>Reads the identification, as attributes or as elements; <c>null</c> if the document claims none.</summary>

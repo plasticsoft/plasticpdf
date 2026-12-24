@@ -2,6 +2,7 @@ using PlasticPdf.Forms;
 using PlasticPdf.Internal;
 using PlasticPdf.Signing;
 using PlasticPdf.Stamping;
+using PlasticPdf.TextLayers;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Graphics.Colors;
 using UglyToad.PdfPig.Tokens;
@@ -34,6 +35,7 @@ public sealed class PdfEditor
     private readonly ObjectAccess objects;
     private readonly PageEditor pageEditor;
     private readonly StampRenderer stampRenderer;
+    private readonly TextLayerRenderer textLayerRenderer;
     private readonly Lazy<PdfAIdentification?> pdfA;
     private FormEditor? formEditor;
     private PendingSignature? signature;
@@ -48,6 +50,7 @@ public sealed class PdfEditor
         objects = new ObjectAccess(document, builder);
         pageEditor = new PageEditor(objects);
         stampRenderer = new StampRenderer(objects);
+        textLayerRenderer = new TextLayerRenderer(objects);
         pdfA = new Lazy<PdfAIdentification?>(() => PdfAIdentification.Read(document));
     }
 
@@ -66,7 +69,8 @@ public sealed class PdfEditor
     /// writes text with standard fonts that it cannot embed yet, so for a document whose XMP metadata claims PDF/A,
     /// changes that write text (stamps, watermarks, headers and footers, values of text and choice fields, visible
     /// signatures) throw an <see cref="InvalidOperationException"/>. Changes that keep PDF/A, such as rotating pages,
-    /// are always allowed.
+    /// are always allowed. So are text layers, as fonts of invisible text need not be embedded, unless the document
+    /// requires Unicode values that PlasticPdf cannot write, see <see cref="AddTextLayer"/>.
     /// </para>
     /// <para>
     /// Set this to make such changes anyway. The document then still claims PDF/A in its metadata, but validators
@@ -139,6 +143,63 @@ public sealed class PdfEditor
     /// <param name="pageNumbers">The 1-based page numbers; all pages when none are given.</param>
     public void AddTextFooter(string text, double margin = 20, params int[] pageNumbers) =>
         ApplyStamp(new TextStamp(text) { FontSize = 9, VerticalAlignment = VerticalAlignment.Bottom, VerticalOffset = margin }, pageNumbers);
+
+    /// <summary>
+    /// Adds invisible text to a page, so that the text of a scan can be searched, selected, copied and read with PdfPig.
+    /// The page looks the same as before.
+    /// </summary>
+    /// <param name="pageNumber">The 1-based page number.</param>
+    /// <param name="words">
+    /// The words in reading order, each with its area on the page of <see cref="Document"/>. For a word an OCR engine
+    /// found in an image of the page, rendered with <c>scale</c> pixels per point, the area is
+    /// <c>new PdfRectangle(left / scale, page.Height - bottom / scale, right / scale, page.Height - top / scale)</c>.
+    /// </param>
+    /// <remarks>
+    /// <para>
+    /// The package PlasticPdf.Ocr recognizes the text of scans and adds it with this method. Use the method itself with
+    /// the results of other OCR engines. Leave a space between the areas of neighboring words: if they touch, some
+    /// readers, such as Poppler, take the words for a single one.
+    /// </para>
+    /// <para>
+    /// The text may have characters of all scripts. They are written from left to right, so words of right-to-left
+    /// scripts have to be given in the order in which their letters are on the page. Some viewers do not find characters
+    /// outside the Basic Multilingual Plane, such as emoji.
+    /// </para>
+    /// <para>
+    /// A text layer keeps PDF/A, except for characters without a name in the Adobe Glyph List, such as Chinese ones, in
+    /// documents that require a Unicode value for every character: PDF/A-1a, 2a, 2u, 3a and 3u.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The document would no longer conform to the PDF/A level it claims, see <see cref="AllowPdfAViolations"/>.
+    /// </exception>
+    public void AddTextLayer(int pageNumber, IEnumerable<TextLayerWord> words)
+    {
+        if (words is null)
+        {
+            throw new ArgumentNullException(nameof(words));
+        }
+
+        var editablePage = pageEditor.GetPage(pageNumber);
+        var layer = words.ToList();
+        if (RequiredPdfA is { RequiresUnicode: true } identification)
+        {
+            foreach (var codePoint in layer.SelectMany(x => TextLayerRenderer.GetCodePoints(x.Text)))
+            {
+                if (!TextLayerFont.HasAdobeName(codePoint))
+                {
+                    throw new InvalidOperationException(
+                        $"The document is {identification}, which requires a Unicode value for every character. PlasticPdf cannot " +
+                        $"write it for U+{codePoint:X4} yet, so with this text layer the document would no longer be {identification}. " +
+                        $"Set {nameof(PdfEditor)}.{nameof(AllowPdfAViolations)} to add it anyway.");
+                }
+            }
+        }
+
+        // The areas are in the coordinates of the document, also if the page was rotated in this edit.
+        var page = Document.GetPage(pageNumber);
+        textLayerRenderer.Apply(editablePage, layer, StampRenderer.VisibleToUserSpace(page.CropBox.Bounds, page.Rotation.Value));
+    }
 
     /// <summary>
     /// Sets the value of a form field and creates its appearance, so that every viewer shows the value.
@@ -273,6 +334,9 @@ public sealed class PdfEditor
         await output.WriteAsync(pdf, 0, pdf.Length, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>The PDF/A level changes have to keep; <c>null</c> if the document claims none or may be violated.</summary>
+    private PdfAIdentification? RequiredPdfA => AllowPdfAViolations ? null : pdfA.Value;
+
     private FormEditor Forms => formEditor ??= new FormEditor(objects, pageEditor, stampRenderer, RequirePdfAConformance);
 
     /// <summary>
@@ -282,7 +346,7 @@ public sealed class PdfEditor
     /// <param name="change">What would be written, for the message, for example "A stamp".</param>
     internal void RequirePdfAConformance(string change)
     {
-        if (AllowPdfAViolations || pdfA.Value is not { } identification)
+        if (RequiredPdfA is not { } identification)
         {
             return;
         }

@@ -1,10 +1,12 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/PlasticPdf.Chromium/PlasticPdf.Chromium.csproj" />
+    <Project Path="src/PlasticPdf.Ocr/PlasticPdf.Ocr.csproj" />
     <Project Path="src/PlasticPdf/PlasticPdf.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PlasticPdf.Chromium.Tests/PlasticPdf.Chromium.Tests.csproj" />
+    <Project Path="tests/PlasticPdf.Ocr.Tests/PlasticPdf.Ocr.Tests.csproj" />
     <Project Path="tests/PlasticPdf.Tests/PlasticPdf.Tests.csproj" />
   </Folder>
 </Solution>
