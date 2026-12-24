@@ -203,7 +203,7 @@ internal sealed class StampRenderer(ObjectAccess objects)
 
     private static ModifyCurrentTransformationMatrix ToOperation(TransformationMatrix m) => new([m.A, m.B, m.C, m.D, m.E, m.F]);
 
-    private static byte[] Write(IEnumerable<IGraphicsStateOperation> operations)
+    internal static byte[] Write(IEnumerable<IGraphicsStateOperation> operations)
     {
         using var output = new MemoryStream();
         foreach (var operation in operations)

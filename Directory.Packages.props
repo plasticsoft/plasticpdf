@@ -18,6 +18,15 @@
     <!-- Comes with PuppeteerSharp; 10.0.0 to 10.0.15 are affected by GHSA-jhxf-6qff-p2jg (CVE-2026-128145). -->
     <PackageVersion Include="System.Text.Json" Version="10.0.16" />
 
+    <!-- OCR -->
+    <PackageVersion Include="RapidOcrNet" Version="4.2.0" />
+    <!-- Prerelease for nightlies of PdfPig 0.1.17, like the one above. Move to a release together with PdfPig. -->
+    <PackageVersion Include="PdfPig.Rendering.Skia" Version="0.1.17.1-alpha014" />
+    <!-- Comes with RapidOcrNet in an older version than the SkiaSharp of PdfPig.Rendering.Skia. -->
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.4" />
+    <!-- The version of the HarfBuzzSharp that comes with PdfPig.Rendering.Skia. -->
+    <PackageVersion Include="HarfBuzzSharp.NativeAssets.Linux" Version="8.3.1.5" />
+
     <!-- Tests -->
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
   </ItemGroup>

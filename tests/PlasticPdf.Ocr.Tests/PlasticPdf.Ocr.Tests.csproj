@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- PlasticPdf.Ocr does not run on .NET Framework. -->
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/PlasticPdf.Ocr/PlasticPdf.Ocr.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Files/*" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

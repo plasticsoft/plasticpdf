@@ -8,8 +8,8 @@ have – the ones commercial libraries sell. PlasticPdf builds on PdfPig and com
 - **Read, extract, create or merge documents?** Use PdfPig.
 - **Render pages to images** (PNG, JPEG, thumbnails)? Use
   [PdfPig.Rendering.Skia](https://github.com/BobLd/PdfPig.Rendering.Skia).
-- **Change existing documents** (stamps, watermarks, headers/footers, rotation, signatures, forms, …) or
-  **convert HTML to PDF**? Use PlasticPdf.
+- **Change existing documents** (stamps, watermarks, headers/footers, rotation, signatures, forms, …), **make scans
+  searchable** or **convert HTML to PDF**? Use PlasticPdf.
 
 Website: https://plasticsoft.github.io/plasticpdf/
 
@@ -104,6 +104,44 @@ The signature is a PAdES signature (`ETSI.CAdES.detached`) by default, or `adbe.
 `Format = SignatureFormat.Pkcs7`. It is added as an incremental update, so earlier signatures stay valid, and it
 covers the other changes of the same edit. Time stamps need .NET 8 or later.
 
+### Making scans searchable
+
+```csharp
+using PlasticPdf;
+using PlasticPdf.Ocr;
+using UglyToad.PdfPig;
+
+using var document = PdfDocument.Open("scan.pdf");
+var editor = new PdfEditor(document);
+
+editor.AddOcrTextLayer();   // all pages that have no text yet
+
+File.WriteAllBytes("searchable.pdf", editor.Build());
+```
+
+The pages look the same, but their text can be searched, selected and copied, and PdfPig reads it like any other text:
+every word is there as invisible text, at the place where the scan shows it. Pages that were scanned sideways, upside
+down or a little tilted work too.
+
+The recognition is the work of two other projects of the PdfPig ecosystem:
+[PdfPig.Rendering.Skia](https://github.com/BobLd/PdfPig.Rendering.Skia) renders the pages, and
+[RapidOcrNet](https://github.com/BobLd/RapidOcrNet) reads them with PaddleOCR's models. It runs on your machine;
+nothing is sent to a service. The models that come with RapidOcrNet are for languages with Latin script. Pass a
+`RapidOcr` of your own to use others, for example for Chinese and Japanese, and to load the models only once for
+several documents:
+
+```csharp
+using RapidOcrNet;
+
+using var ocr = new RapidOcr();
+ocr.InitModels(OcrTextLayer.BundledModels);   // or another RapidOcrModelSet
+
+editor.AddOcrTextLayer(ocr, pageNumbers: [1, 2]);
+```
+
+**Another OCR engine**, or .NET Framework, which RapidOcrNet does not support: `PdfEditor.AddTextLayer` in the package
+`PlasticPdf` takes the words of any engine, in any script, with their areas on the page.
+
 ### HTML to PDF
 
 ```csharp
@@ -186,8 +224,9 @@ bytes stay untouched, so existing signatures remain valid and the edit can be un
 
 **PDF/A documents** (and so ZUGFeRD and Factur-X invoices) require every font to be embedded. PlasticPdf writes text
 with standard fonts that it cannot embed yet, so for a document whose metadata claims PDF/A it refuses changes that
-write text, with an `InvalidOperationException`. Rotating pages works. Set `editor.AllowPdfAViolations = true` to
-write text anyway; the document then no longer conforms to the PDF/A it claims.
+write text, with an `InvalidOperationException`. Rotating pages works, and so does making scans searchable: the font of
+invisible text need not be embedded. Set `editor.AllowPdfAViolations = true` to write text anyway; the document then no
+longer conforms to the PDF/A it claims.
 
 ## Packages
 
@@ -195,9 +234,10 @@ write text anyway; the document then no longer conforms to the PDF/A it claims.
 |---|---|---|
 | `PlasticPdf` | Editing existing documents on top of PdfPig | alpha |
 | `PlasticPdf.Chromium` | HTML, URL, Markdown, XML/XSLT, zipped sites → PDF with Chromium | alpha |
+| `PlasticPdf.Ocr` | Scans → searchable PDFs with RapidOcrNet | alpha |
 
 Targets: .NET Standard 2.0 (.NET Framework 4.6.2+, .NET Core 3.1+), .NET 8 and .NET 10, on Windows, Linux and
-macOS.
+macOS. `PlasticPdf.Ocr` needs .NET 8 or later, like RapidOcrNet.
 
 PlasticPdf currently builds on a PdfPig nightly (`0.1.17-alpha`), because it uses features of PdfPig master
 (`PdfIncrementalUpdateBuilder`, document revisions). It moves to PdfPig 0.1.17 once that is released.
