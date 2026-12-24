@@ -6,6 +6,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
 using PlasticPdf.Signing;
+using PlasticPdf.Tests.Forms;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.AcroForms;
 using UglyToad.PdfPig.AcroForms.Fields;
@@ -248,6 +249,94 @@ public sealed class SigningTests
             _ => new[] { 0.0, -1, 1, 0, 0, 0 },
         };
         Assert.Equal(expectedMatrix, matrix);
+    }
+
+    [Theory]
+    [InlineData(0, 90)]
+    [InlineData(0, 180)]
+    [InlineData(0, 270)]
+    [InlineData(90, 0)]
+    [InlineData(90, 180)]
+    [InlineData(270, 90)]
+    public async Task Sign_VisibleOnAPageRotatedInTheSameEdit_FillsTheAreaUpright(int before, int after)
+    {
+        byte[] input;
+        using (var original = PdfDocument.Open(TestDocuments.WithPages(1)))
+        {
+            var rotate = new PdfEditor(original);
+            rotate.SetPageRotation(1, before);
+            input = rotate.Build();
+        }
+
+        using var opened = PdfDocument.Open(input);
+        var editor = new PdfEditor(opened);
+        editor.SetPageRotation(1, after);
+        editor.Sign(new PdfSignature(TestCertificates.Signer) { Area = new PdfRectangle(50, 40, 250, 100) });
+
+        using var document = PdfDocument.Open(await editor.BuildAsync(Token));
+        Assert.True(document.TryGetForm(out var form));
+        var field = Assert.Single(form.Fields);
+
+        // The area is one of the page as it was opened.
+        var rectangle = Rectangle(field);
+        var (width, height) = (rectangle[2] - rectangle[0], rectangle[3] - rectangle[1]);
+        Assert.Equal(before is 0 or 180 ? (200.0, 60.0) : (60.0, 200.0), (width, height));
+
+        // The text is upright on the page as it is now. Viewers scale the turned box of the appearance to the rectangle,
+        // so both need the same size.
+        var stream = AppearanceStream(document, field);
+        var matrix = Numbers(stream.StreamDictionary.Data["Matrix"]);
+        var expectedMatrix = after switch
+        {
+            90 => new[] { 0.0, 1, -1, 0, 0, 0 },
+            180 => new[] { -1.0, 0, 0, -1, 0, 0 },
+            270 => new[] { 0.0, -1, 1, 0, 0, 0 },
+            _ => new[] { 1.0, 0, 0, 1, 0, 0 },
+        };
+        Assert.Equal(expectedMatrix, matrix);
+        var box = Numbers(stream.StreamDictionary.Data["BBox"]);
+        Assert.Equal((width, height), (Math.Abs(matrix[0] * box[2]) + Math.Abs(matrix[2] * box[3]), Math.Abs(matrix[1] * box[2]) + Math.Abs(matrix[3] * box[3])));
+    }
+
+    [Theory]
+    [InlineData(SignatureFormat.Pades, SignatureFormat.Pkcs7, "ETSI.CAdES.detached", SigningCertificateV2Oid, SigningTimeOid)]
+    [InlineData(SignatureFormat.Pkcs7, SignatureFormat.Pades, "adbe.pkcs7.detached", SigningTimeOid, SigningCertificateV2Oid)]
+    public async Task Sign_KeepsTheFormatItWasCalledWith(SignatureFormat format, SignatureFormat later, string subFilter, string expectedOid, string otherOid)
+    {
+        using var document = PdfDocument.Open(TestDocuments.WithPages(1));
+        var editor = new PdfEditor(document);
+        var signature = new PdfSignature(TestCertificates.Signer) { Format = format };
+        editor.Sign(signature);
+        signature.Format = later;
+
+        var signed = Assert.Single(ReadSignatures(await editor.BuildAsync(Token)));
+
+        Assert.Contains("/SubFilter /" + subFilter, signed.Dictionary);
+        var attributes = signed.Cms.SignerInfos[0].SignedAttributes.Cast<CryptographicAttributeObject>().Select(x => x.Oid.Value).ToList();
+        Assert.Contains(expectedOid, attributes);
+        Assert.DoesNotContain(otherOid, attributes);
+    }
+
+    [Fact]
+    public async Task Sign_AfterFlatteningTheForm_IsValid()
+    {
+        using var document = PdfDocument.Open(TestForms.Create());
+        var editor = new PdfEditor(document);
+        editor.FlattenForm();
+        editor.Sign(new PdfSignature(TestCertificates.Signer));
+
+        var signature = Assert.Single(ReadSignatures(await editor.BuildAsync(Token)));
+        signature.Cms.CheckSignature(verifySignatureOnly: true);
+    }
+
+    [Fact]
+    public void FlattenForm_AfterSigning_IsRefused()
+    {
+        using var document = PdfDocument.Open(TestForms.Create());
+        var editor = new PdfEditor(document);
+        editor.Sign(new PdfSignature(TestCertificates.Signer));
+
+        Assert.Throws<InvalidOperationException>(() => editor.FlattenForm());
     }
 
     [Fact]

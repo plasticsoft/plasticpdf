@@ -232,14 +232,32 @@ public sealed class PdfEditor
     /// Makes the form part of the page content: the appearance of every visible field is drawn onto its page, and the
     /// fields are removed, so the values can no longer be changed.
     /// </summary>
-    /// <remarks>Fields set in the same edit are flattened with their new values. Other annotations stay.</remarks>
-    public void FlattenForm() => Forms.Flatten();
+    /// <remarks>
+    /// Fields set in the same edit are flattened with their new values. Other annotations stay. To sign in the same edit,
+    /// flatten first.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The edit is already signed: a signature is a form field too, so flattening would remove it.
+    /// </exception>
+    public void FlattenForm()
+    {
+        if (signature is not null)
+        {
+            throw new InvalidOperationException("The edit is already signed, and flattening the form would remove the signature. Flatten the form before signing.");
+        }
+
+        Forms.Flatten();
+    }
 
     /// <summary>
     /// Signs the document when it is built. The signature covers the whole document including the other changes of
     /// this edit; one signature per edit.
     /// </summary>
     /// <param name="signature">The signature.</param>
+    /// <remarks>
+    /// Turn pages before signing: the text of a visible signature is upright for the rotation the page has when this is
+    /// called. If the page is turned later, the signature turns with it.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// The edit is already signed, the field name is taken, or the signature is visible and the document claims PDF/A
     /// (its text would use a font that is not embedded; invisible signatures keep PDF/A), see <see cref="AllowPdfAViolations"/>.
@@ -311,7 +329,7 @@ public sealed class PdfEditor
             Buffer.BlockCopy(pdf, 0, signed, 0, contents.Start);
             Buffer.BlockCopy(pdf, contents.End, signed, contents.Start, pdf.Length - contents.End);
 
-            var cms = await CmsSignature.CreateAsync(signed, pending.Signature, pending.SigningTime, cancellationToken).ConfigureAwait(false);
+            var cms = await CmsSignature.CreateAsync(signed, pending.Signature, pending.Format, pending.SigningTime, cancellationToken).ConfigureAwait(false);
             if (cms.Length <= pending.ContentsLength)
             {
                 PendingSignature.FillContents(pdf, contents, cms);

@@ -43,6 +43,7 @@ internal sealed class PendingSignature
     {
         this.objects = objects;
         Signature = signature;
+        Format = signature.Format;
         SigningTime = signingTime;
         signatureDictionaryReference = reference;
         signatureDictionary = dictionary;
@@ -50,6 +51,9 @@ internal sealed class PendingSignature
     }
 
     public PdfSignature Signature { get; }
+
+    /// <summary>The format the signature dictionary names. <see cref="PdfSignature.Format"/> can be changed later.</summary>
+    public SignatureFormat Format { get; }
 
     public DateTimeOffset SigningTime { get; }
 
@@ -328,6 +332,13 @@ internal sealed class PendingSignature
             toUserSpace.Transform(new PdfPoint(visibleLeft + width, visibleBottom + height)),
         };
         var rectangle = new PdfRectangle(mapped.Min(x => x.X), mapped.Min(x => x.Y), mapped.Max(x => x.X), mapped.Max(x => x.Y));
+
+        // The text is upright on the page as it is shown now, with the rotation set so far in this edit. If the edit turned
+        // the page by 90 or 270 degrees, the width and height of the area change places there.
+        if ((page.Rotation - rotation) % 180 != 0)
+        {
+            (width, height) = (height, width);
+        }
 
         var font = StandardFontText.Get(Standard14Font.Helvetica);
         var lines = text.Replace("\r\n", "\n").Split('\n').Select(font.Encode).ToList();
