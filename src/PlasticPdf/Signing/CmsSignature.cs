@@ -22,6 +22,9 @@ internal static class CmsSignature
         {
             DigestAlgorithm = DigestOid(signature.HashAlgorithm),
             IncludeOption = X509IncludeOption.EndCertOnly,
+#if !NETSTANDARD2_0
+            PrivateKey = signature.PrivateKey,
+#endif
         };
 
         signer.Certificates.AddRange(signature.AdditionalCertificates);
@@ -37,7 +40,16 @@ internal static class CmsSignature
             signer.SignedAttributes.Add(new Pkcs9SigningTime(signingTime.UtcDateTime));
         }
 
-        cms.ComputeSignature(signer);
+        try
+        {
+            cms.ComputeSignature(signer);
+        }
+        catch (CryptographicException exception) when (signature.PrivateKey is not null)
+        {
+            // .NET checks the signature with the certificate, but its message does not say that the key is the wrong one.
+            throw new CryptographicException(
+                $"Signing with the separate private key failed. Check that the key belongs to the certificate. {exception.Message}", exception);
+        }
 
 #if NETSTANDARD2_0
         // Sign checks this before; kept so that the compiler sees the parameter used.
@@ -45,6 +57,11 @@ internal static class CmsSignature
         if (signature.TimestampServer is not null)
         {
             throw TimestampsNotSupported();
+        }
+
+        if (signature.Certificate.GetKeyAlgorithm() == ECPublicKeyOid)
+        {
+            return CorrectECDsaAlgorithm(cms.Encode(), signature.HashAlgorithm);
         }
 #else
         if (signature.TimestampServer is { } server)
@@ -69,7 +86,80 @@ internal static class CmsSignature
     internal static PlatformNotSupportedException TimestampsNotSupported() =>
         new("Time stamps (PdfSignature.TimestampServer) need .NET 8 or later; on .NET Framework, sign without one.");
 
-#if !NETSTANDARD2_0
+    /// <summary>
+    /// Separate private keys need .NET 8 or later: the .NET Standard 2.0 build of the CMS library only signs with the
+    /// key of the certificate.
+    /// </summary>
+    internal static bool SupportsSeparateKeys =>
+#if NETSTANDARD2_0
+        false;
+#else
+        true;
+#endif
+
+    internal static PlatformNotSupportedException SeparateKeysNotSupported() =>
+        new("A private key apart from the certificate (PdfSignature.PrivateKey) needs .NET 8 or later; on .NET Framework, use a " +
+            "certificate that has its private key, for example from the Windows certificate store.");
+
+#if NETSTANDARD2_0
+    private const string ECPublicKeyOid = "1.2.840.10045.2.1";
+
+    /// <summary>
+    /// Writes the algorithm of an ECDSA signature as RFC 5753 requires it: with the hash. .NET Framework only writes the
+    /// type of the key there, and strict validators reject that. The signature does not cover this entry.
+    /// </summary>
+    private static byte[] CorrectECDsaAlgorithm(byte[] cms, HashAlgorithmName hashAlgorithm)
+    {
+        var explicitContent = new Asn1Tag(TagClass.ContextSpecific, 0, isConstructed: true);
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        var contentInfo = new AsnReader(cms, AsnEncodingRules.BER).ReadSequence();
+        using (writer.PushSequence())
+        {
+            writer.WriteEncodedValue(contentInfo.ReadEncodedValue().Span);
+            var signedData = contentInfo.ReadSequence(explicitContent).ReadSequence();
+            using (writer.PushSequence(explicitContent))
+            using (writer.PushSequence())
+            {
+                // The signer infos are the last entry; the only one is that of this signature.
+                var entry = signedData.ReadEncodedValue();
+                while (signedData.HasData)
+                {
+                    writer.WriteEncodedValue(entry.Span);
+                    entry = signedData.ReadEncodedValue();
+                }
+
+                var signerInfo = new AsnReader(entry, AsnEncodingRules.BER).ReadSetOf().ReadSequence();
+                using (writer.PushSetOf())
+                using (writer.PushSequence())
+                {
+                    // Version, signer, digest algorithm and signed attributes come before the signature algorithm.
+                    for (var i = 0; i < 4; i++)
+                    {
+                        writer.WriteEncodedValue(signerInfo.ReadEncodedValue().Span);
+                    }
+
+                    signerInfo.ReadSequence();
+                    using (writer.PushSequence())
+                    {
+                        writer.WriteObjectIdentifier(ECDsaOid(hashAlgorithm));
+                    }
+
+                    while (signerInfo.HasData)
+                    {
+                        writer.WriteEncodedValue(signerInfo.ReadEncodedValue().Span);
+                    }
+                }
+            }
+        }
+
+        return writer.Encode();
+    }
+
+    private static string ECDsaOid(HashAlgorithmName name) =>
+        name == HashAlgorithmName.SHA256 ? "1.2.840.10045.4.3.2"
+        : name == HashAlgorithmName.SHA384 ? "1.2.840.10045.4.3.3"
+        : "1.2.840.10045.4.3.4";
+#else
 
     /// <summary>Asks the time stamp authority to stamp the signature value (RFC 3161, a signature time stamp).</summary>
     private static async Task<byte[]> RequestTimestampAsync(Uri server, byte[] signatureValue, HashAlgorithmName hashAlgorithm, CancellationToken cancellationToken)

@@ -9,10 +9,14 @@ internal static class TestCertificates
     private const string TimeStampingOid = "1.3.6.1.5.5.7.3.8";
 
     private static readonly Lazy<X509Certificate2> LazySigner = new(() => CreateSelfSigned("CN=PlasticPdf Test Signer, O=PlasticPdf"));
+    private static readonly Lazy<X509Certificate2> LazyECDsaSigner = new(CreateSelfSignedECDsa);
     private static readonly Lazy<(X509Certificate2 Root, X509Certificate2 Signer)> LazyChain = new(CreateChain);
 
     /// <summary>A self-signed RSA certificate with its private key.</summary>
     public static X509Certificate2 Signer => LazySigner.Value;
+
+    /// <summary>A self-signed certificate with its private key on the curve P-256.</summary>
+    public static X509Certificate2 ECDsaSigner => LazyECDsaSigner.Value;
 
     /// <summary>A root certificate and a signer certificate it issued.</summary>
     public static (X509Certificate2 Root, X509Certificate2 Signer) Chain => LazyChain.Value;
@@ -27,6 +31,35 @@ internal static class TestCertificates
             request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid(TimeStampingOid)], critical: true));
         }
 
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+        return Persist(certificate);
+    }
+
+    /// <summary>The certificate without its private key, as it is when the key is kept elsewhere.</summary>
+    public static X509Certificate2 WithoutPrivateKey(X509Certificate2 certificate) =>
+#if NET9_0_OR_GREATER
+        X509CertificateLoader.LoadCertificate(certificate.RawData);
+#else
+        new(certificate.RawData);
+#endif
+
+    /// <summary>Certificates that only take up room. They share a key and do not have it, as creating keys takes time.</summary>
+    public static X509Certificate2[] CreateFillers(int count)
+    {
+        using var key = RSA.Create(2048);
+        return Enumerable.Range(0, count).Select(i =>
+        {
+            var request = new CertificateRequest($"CN=PlasticPdf Filler {i}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+            return WithoutPrivateKey(certificate);
+        }).ToArray();
+    }
+
+    private static X509Certificate2 CreateSelfSignedECDsa()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=PlasticPdf Test ECDSA Signer", key, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.NonRepudiation, critical: true));
         using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
         return Persist(certificate);
     }

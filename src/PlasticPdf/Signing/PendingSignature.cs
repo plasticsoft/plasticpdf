@@ -69,6 +69,11 @@ internal sealed class PendingSignature
             throw CmsSignature.TimestampsNotSupported();
         }
 
+        if (signature.PrivateKey is not null && !CmsSignature.SupportsSeparateKeys)
+        {
+            throw CmsSignature.SeparateKeysNotSupported();
+        }
+
         var signingTime = signature.SigningTime ?? DateTimeOffset.Now;
         var signerName = signature.SignerName ?? signature.Certificate.GetNameInfo(X509NameType.SimpleName, forIssuer: false);
         var contentsLength = EstimateContentsLength(signature);

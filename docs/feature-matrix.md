@@ -105,7 +105,7 @@ published as nightly `0.1.17-alpha-202612240023-292cc`).
 | Remove a password | **PdfPig** (partly) / ⬆ Upstream | `PdfDocumentBuilder` writes unencrypted copies of pages; a faithful copy needs the full rewrite. |
 | Edit encrypted documents incrementally | ⬆ Upstream | `PdfIncrementalUpdateBuilder` rejects encrypted documents. |
 | Sign (PKCS#12/X509, PAdES, RFC 3161 timestamp, visible signature) | ✅ PlasticPdf | `PdfEditor.Sign(PdfSignature)`: PAdES B-B (`ETSI.CAdES.detached`, signing-certificate-v2) or `adbe.pkcs7.detached`; SHA-256/384/512; intermediate certificates; B-T with an RFC 3161 time stamp server (.NET 8+); invisible or visible with text. Incremental update + `System.Security.Cryptography.Pkcs`; the placeholders are filled after PdfPig wrote the update. |
-| Sign with a key kept elsewhere (HSM, smart card, cloud key service) | 🛠 PlasticPdf | `CmsSigner` takes the private key separately from the certificate; `PdfSignature` still requires a certificate with its private key. |
+| Sign with a key kept elsewhere (HSM, smart card, cloud key service) | ✅ PlasticPdf | `new PdfSignature(certificate, privateKey)` takes any `RSA` or `ECDsa` object, as the .NET libraries for such devices and services provide it; only a hash goes to the key (.NET 8+). Services that only offer an asynchronous call need signing in two steps. |
 | Sign in two steps (prepare the document, add a signature created elsewhere later) | 🛠 PlasticPdf | Builds on the placeholders `PdfEditor.Sign` already writes. |
 | Sign an existing, empty signature field | 🛠 PlasticPdf | Today `PdfEditor.Sign` always adds a field and refuses names that are taken. |
 | Time stamp servers that require a login | 🛠 PlasticPdf | |

@@ -43,12 +43,41 @@ public sealed class PdfSignature
         Certificate = certificate ?? throw new ArgumentNullException(nameof(certificate));
         if (!certificate.HasPrivateKey)
         {
-            throw new ArgumentException("The certificate has no private key, so it cannot sign.", nameof(certificate));
+            throw new ArgumentException(
+                "The certificate has no private key, so it cannot sign. If the key is kept elsewhere, pass it as well.", nameof(certificate));
         }
     }
 
-    /// <summary>The signer's certificate, with its private key.</summary>
+    /// <summary>
+    /// Describes a signature with a private key that is kept apart from the certificate, for example in a hardware
+    /// security module (HSM), on a smart card or in a cloud key service. Needs .NET 8 or later.
+    /// </summary>
+    /// <param name="certificate">The signer's certificate. It need not have its private key.</param>
+    /// <param name="privateKey">
+    /// The private key that belongs to the certificate: an <see cref="RSA"/> or <see cref="ECDsa"/> object that signs
+    /// where the key is, as the .NET libraries for such devices and services provide it. It is only asked for the size of
+    /// the key and to sign a hash, so the key never has to leave its place. Do not dispose it before the document is built.
+    /// </param>
+    /// <remarks>
+    /// The key is used once per document. Only if the signature turns out larger than the room reserved for it, for
+    /// example with an unusually large time stamp, the document is written and signed a second time.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The key is neither an RSA nor an ECDSA key.</exception>
+    public PdfSignature(X509Certificate2 certificate, AsymmetricAlgorithm privateKey)
+    {
+        Certificate = certificate ?? throw new ArgumentNullException(nameof(certificate));
+        PrivateKey = privateKey ?? throw new ArgumentNullException(nameof(privateKey));
+        if (privateKey is not (RSA or ECDsa))
+        {
+            throw new ArgumentException("Only RSA and ECDSA keys can sign.", nameof(privateKey));
+        }
+    }
+
+    /// <summary>The signer's certificate.</summary>
     public X509Certificate2 Certificate { get; }
+
+    /// <summary>The private key if it is kept apart from the certificate; <c>null</c> if the certificate has it.</summary>
+    public AsymmetricAlgorithm? PrivateKey { get; }
 
     /// <summary>
     /// Further certificates to embed, usually the intermediate certificates between the signer's certificate and a

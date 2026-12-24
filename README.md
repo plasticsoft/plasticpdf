@@ -104,6 +104,19 @@ The signature is a PAdES signature (`ETSI.CAdES.detached`) by default, or `adbe.
 `Format = SignatureFormat.Pkcs7`. It is added as an incremental update, so earlier signatures stay valid, and it
 covers the other changes of the same edit. Time stamps need .NET 8 or later.
 
+**If the private key is kept elsewhere**, in a hardware security module (HSM), on a smart card or in a cloud key service,
+pass it apart from the certificate: as the `RSA` or `ECDsa` object that the .NET library for the device or service
+provides. The key stays where it is and only signs a hash. With Azure Key Vault, for example:
+
+```csharp
+using var key = cryptographyClient.CreateRSA();   // a CryptographyClient of Azure.Security.KeyVault.Keys
+
+editor.Sign(new PdfSignature(certificate, key) { Reason = "Approved" });
+File.WriteAllBytes("contract-signed.pdf", await editor.BuildAsync());
+```
+
+This needs .NET 8 or later.
+
 ### Making scans searchable
 
 ```csharp
