@@ -31,6 +31,9 @@ internal sealed class StandardFontText
 
     public static StandardFontText Get(Standard14Font font) => Cache.GetOrAdd(font, x => new StandardFontText(x));
 
+    /// <summary>Whether <see cref="Encode"/> keeps all characters of a text.</summary>
+    public static bool CanEncode(string text) => text.All(UnicodeToWinAnsi.Value.ContainsKey);
+
     /// <summary>Encodes text as WinAnsi codes; characters the encoding does not have become <c>?</c>.</summary>
     public byte[] Encode(string text)
     {
@@ -63,6 +66,14 @@ internal sealed class StandardFontText
 
     public double Descent(double fontSize) => -metrics.Descender * fontSize / 1000;
 
+    public double CapHeight(double fontSize) => metrics.CapHeight * fontSize / 1000;
+
+    /// <summary>The distance of lines in form fields: the height of the font's bounding box.</summary>
+    public double LineHeight(double fontSize) => metrics.BoundingBox.Height * fontSize / 1000;
+
+    /// <summary>The height of the tallest characters, capital letters with accents. <see cref="Ascent"/> is only that of letters without.</summary>
+    public double Top(double fontSize) => metrics.BoundingBox.Top * fontSize / 1000;
+
     private static Dictionary<char, byte> BuildWinAnsiMap()
     {
         var map = new Dictionary<char, byte>();
@@ -75,6 +86,11 @@ internal sealed class StandardFontText
             }
         }
 
+        // The no-break space and the soft hyphen have the glyph names of the space and the hyphen. All unused codes have the
+        // bullet, but only one of them is meant for it (ISO 32000-2, D.2).
+        map['\u00A0'] = 0xA0;
+        map['\u00AD'] = 0xAD;
+        map['\u2022'] = 0x95;
         return map;
     }
 }

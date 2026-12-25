@@ -14,6 +14,7 @@ using UglyToad.PdfPig.Graphics.Operations.TextObjects;
 using UglyToad.PdfPig.Graphics.Operations.TextPositioning;
 using UglyToad.PdfPig.Graphics.Operations.TextShowing;
 using UglyToad.PdfPig.Graphics.Operations.TextState;
+using UglyToad.PdfPig.PdfFonts;
 using UglyToad.PdfPig.Tokens;
 
 namespace PlasticPdf.Forms;
@@ -31,7 +32,9 @@ internal sealed record DefaultAppearance(string? FontName, double FontSize, IRea
         double size = 0;
         IReadOnlyList<double> color = [0];
         var operands = new List<string>();
-        foreach (var token in (value ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+
+        // A name may follow an operator without a space.
+        foreach (var token in (value ?? string.Empty).Replace("/", " /").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         {
             switch (token)
             {
@@ -67,226 +70,355 @@ internal sealed record DefaultAppearance(string? FontName, double FontSize, IRea
 }
 
 /// <summary>
-/// Creates appearance streams for form fields, drawn with PdfPig's content stream operations and one of the standard
-/// fonts: the one the field asks for if it is a standard font, Helvetica otherwise.
+/// Creates appearance streams for form fields, drawn with PdfPig's content stream operations and the standard font closest to
+/// the one that the field asks for. Sizes and positions follow the same rules as in PDFBox and pdf.js.
 /// </summary>
 internal sealed class FieldAppearance(ObjectAccess objects, StampRenderer renderer)
 {
-    private const double LineSpacing = 1.15;
+    private const byte Space = (byte)' ';
+
+    /// <summary>Parts of the names of fonts that have symbols or bars instead of letters.</summary>
+    private static readonly string[] FontsWithoutLetters =
+        ["Symb", "Dingbats", "ZaDb", "Wingdings", "Webdings", "Barcode", "Code39", "Code128", "C39", "C128", "3of9"];
+
     private static readonly NameToken FontName = NameToken.Create("PlasticF1");
     private static readonly NameToken AppearanceCharacteristicsKey = NameToken.Create("MK");
     private static readonly NameToken BorderStyleKey = NameToken.Create("BS");
 
-    /// <summary>The appearance of a text field or a combo box showing <paramref name="text"/>.</summary>
-    public IndirectReferenceToken CreateText(FormField field, DictionaryToken widget, DictionaryToken? resources, string text, int maxLength)
+    /// <summary>The lines of text that a text field or a combo box shows for a value: a single one unless it is a multiline field.</summary>
+    public static string[] GetLines(FormField field, string value)
     {
-        var frame = Frame.Of(objects, widget);
-        var (font, appearance) = ResolveFont(field, resources);
-        var operations = new List<IGraphicsStateOperation>();
-        DrawBackgroundAndBorder(operations, frame);
-
-        var border = frame.BorderWidth;
-        var inner = new PdfRectangle(border + 1, border + 1, frame.Width - border - 1, frame.Height - border - 1);
-        if ((field.Flags & FieldFlags.Password) != 0)
+        // Acrobat separates lines with \r. The last two are the line and the paragraph separator of Unicode.
+        var lines = value.Replace("\r\n", "\n").Replace('\t', ' ').Split('\n', '\r', '\u2028', '\u2029');
+        if ((field.Flags & FieldFlags.Multiline) == 0)
         {
-            text = new string('*', text.Length);
+            lines = [string.Join(" ", lines)];
         }
 
-        var codes = font.Encode(text.Replace("\r\n", "\n"));
-        var multiline = (field.Flags & FieldFlags.Multiline) != 0;
-        var comb = (field.Flags & FieldFlags.Comb) != 0 && maxLength > 0 && !multiline;
+        return (field.Flags & FieldFlags.Password) == 0 ? lines : [.. lines.Select(x => new string('*', x.Length))];
+    }
 
-        operations.Add(new BeginMarkedContent(NameToken.Create("Tx")));
-        operations.Add(Push.Value);
-        operations.Add(new AppendRectangle(inner.Left, inner.Bottom, inner.Width, inner.Height));
-        operations.Add(ModifyClippingByNonZeroWindingIntersect.Value);
-        operations.Add(EndPath.Value);
-        operations.Add(BeginText.Value);
+    /// <summary>Whether the font of a widget has letters, and not symbols or bars.</summary>
+    public bool HasLetters(FormField field, DictionaryToken widget, DictionaryToken? resources) =>
+        FindFont(ReadDefaultAppearance(field, widget).FontName, resources).Name is not { } name
+        || !FontsWithoutLetters.Any(x => name.IndexOf(x, StringComparison.OrdinalIgnoreCase) >= 0);
 
-        if (multiline)
+    /// <summary>Lays out the text of a text field or a combo box, see <see cref="GetLines"/>.</summary>
+    public Layout LayOutText(FormField field, DictionaryToken widget, DictionaryToken? resources, IReadOnlyList<string> lines)
+    {
+        var frame = Frame.Of(objects, widget);
+        var area = frame.Area;
+        var (font, appearance) = ResolveFont(field, widget, resources);
+        var alignment = objects.Get<NumericToken>(widget, NameToken.Q)?.Int ?? field.Alignment;
+        var size = appearance.FontSize;
+
+        // With one of the other flags, the field is no comb (ISO 32000-2, 12.7.5.3). The limit is for damaged documents.
+        var isComb = (field.Flags & (FieldFlags.Comb | FieldFlags.Multiline | FieldFlags.Password | FieldFlags.FileSelect)) == FieldFlags.Comb;
+        var cells = isComb && field.MaxLength is > 0 and <= 1000 ? field.MaxLength : 0;
+        var placed = new List<TextLine>();
+        if ((field.Flags & FieldFlags.Multiline) != 0)
         {
-            var size = appearance.FontSize > 0 ? appearance.FontSize : 12;
-            var lines = Wrap(font, text, size, inner.Width - 2);
-            while (appearance.FontSize <= 0 && size > 4 && lines.Count * size * LineSpacing > inner.Height)
+            var paragraphs = lines.Select(font.Encode).ToList();
+            List<byte[]> BreakLines() => paragraphs.SelectMany(x => Wrap(font, x, size, frame)).ToList();
+
+            var isAutomatic = size <= 0;
+            size = isAutomatic ? 12 : size;
+            var wrapped = BreakLines();
+            while (isAutomatic && size > 4 && wrapped.Count * font.LineHeight(size) > frame.Height - (4 * frame.Margin))
             {
                 size -= 0.5;
-                lines = Wrap(font, text, size, inner.Width - 2);
+                wrapped = BreakLines();
             }
 
-            StartText(operations, size, appearance.Color);
-            var baseline = inner.Top - font.Ascent(size);
-            foreach (var line in lines)
+            // From the top, or centered if there is not enough room for that. Lines that do not fit at all are cut off.
+            var lineHeight = font.LineHeight(size);
+            var visible = Math.Min(wrapped.Count, 1 + (int)((area.Height - font.CapHeight(size)) / lineHeight));
+            var baseline = frame.Height - (2 * frame.Margin) - lineHeight;
+            if (baseline - ((visible - 1) * lineHeight) - font.Descent(size) < area.Bottom)
             {
-                operations.Add(new SetTextMatrix([1, 0, 0, 1, AlignX(font, line, size, field.Alignment, inner), baseline]));
-                operations.Add(new ShowText(line));
-                baseline -= size * LineSpacing;
+                baseline = CenterLines(visible, font, size, area);
             }
+
+            placed.AddRange(wrapped.Select((x, i) => new TextLine(x, AlignX(font.Width(x, size), alignment, frame), baseline - (i * lineHeight))));
         }
         else
         {
-            var line = codes.Where(x => x != (byte)'\n').ToArray();
-            var size = appearance.FontSize > 0 ? appearance.FontSize : AutoSize(font, line, inner);
-            StartText(operations, size, appearance.Color);
-            var baseline = inner.Bottom + ((inner.Height - (font.Ascent(size) + font.Descent(size))) / 2) + font.Descent(size);
-            if (comb)
+            var line = font.Encode(lines[0]);
+            var cell = cells > 0 ? frame.Width / cells : 0;
+            if (size <= 0)
             {
-                var cell = frame.Width / maxLength;
-                for (var i = 0; i < line.Length && i < maxLength; i++)
+                var width = font.Width(line, 1);
+                var largest = cell > 0 ? cell : width > 0 ? (frame.Width - (4 * frame.Margin)) / width : double.MaxValue;
+                size = Math.Max(4, Math.Min(largest, (frame.Height - (2 * frame.Margin)) / 1.35));
+            }
+
+            var baseline = CenterLines(1, font, size, area);
+            if (cell > 0)
+            {
+                var emptyCells = Math.Max(0, cells - line.Length);
+                var firstCell = alignment switch
                 {
-                    var glyph = new[] { line[i] };
-                    operations.Add(new SetTextMatrix([1, 0, 0, 1, (i * cell) + ((cell - font.Width(glyph, size)) / 2), baseline]));
-                    operations.Add(new ShowText(glyph));
-                }
+                    1 => emptyCells / 2,
+                    2 => emptyCells,
+                    _ => 0,
+                };
+                placed.AddRange(line.Select((x, i) => new TextLine([x], ((firstCell + i) * cell) + ((cell - font.Width([x], size)) / 2), baseline)));
             }
             else
             {
-                operations.Add(new SetTextMatrix([1, 0, 0, 1, AlignX(font, line, size, field.Alignment, inner), baseline]));
-                operations.Add(new ShowText(line));
+                placed.Add(new TextLine(line, AlignX(font.Width(line, size), alignment, frame), baseline));
             }
         }
 
-        operations.Add(EndText.Value);
-        operations.Add(Pop.Value);
-        operations.Add(EndMarkedContent.Value);
-        return Write(operations, frame, font);
+        // Half a point more or less is only space around the characters.
+        var isFaithful = placed.Where(x => !x.IsBlank).All(x =>
+            x.X >= area.Left - 0.5
+            && x.X + font.Width(x.Text, size) <= area.Right + 0.5
+            && x.Y >= area.Bottom - 0.5
+            && x.Y + font.CapHeight(size) <= area.Top + 0.5);
+        return new Layout(frame, cells, font, size, appearance.Color, alignment, placed, [], isFaithful);
     }
 
-    /// <summary>The appearance of a list box: its options from the top, the selected ones highlighted.</summary>
-    public IndirectReferenceToken CreateList(FormField field, DictionaryToken widget, DictionaryToken? resources, IReadOnlyList<string> options, ISet<int> selected)
+    /// <summary>Lays out a list box: as many of its options as it has room for, the selected ones highlighted.</summary>
+    /// <param name="field">The field.</param>
+    /// <param name="widget">The widget.</param>
+    /// <param name="resources">The resources of the form.</param>
+    /// <param name="options">The options.</param>
+    /// <param name="selected">The indices of the selected options.</param>
+    /// <param name="firstVisible">The option to start with, unless none of the selected ones would be visible then.</param>
+    public Layout LayOutList(
+        FormField field, DictionaryToken widget, DictionaryToken? resources, IReadOnlyList<string> options, IReadOnlyCollection<int> selected, int firstVisible)
     {
         var frame = Frame.Of(objects, widget);
-        var (font, appearance) = ResolveFont(field, resources);
+        var area = frame.Area;
+        var (font, appearance) = ResolveFont(field, widget, resources);
         var size = appearance.FontSize > 0 ? appearance.FontSize : 12;
-        var operations = new List<IGraphicsStateOperation>();
-        DrawBackgroundAndBorder(operations, frame);
-
-        var border = frame.BorderWidth;
-        var inner = new PdfRectangle(border + 1, border + 1, frame.Width - border - 1, frame.Height - border - 1);
-        var lineHeight = size * LineSpacing;
-
-        operations.Add(new BeginMarkedContent(NameToken.Create("Tx")));
-        operations.Add(Push.Value);
-        operations.Add(new AppendRectangle(inner.Left, inner.Bottom, inner.Width, inner.Height));
-        operations.Add(ModifyClippingByNonZeroWindingIntersect.Value);
-        operations.Add(EndPath.Value);
-
-        for (var i = 0; i < options.Count; i++)
+        var lineHeight = font.LineHeight(size);
+        var room = Math.Max(1, (int)((frame.Height - (2 * frame.Margin)) / lineHeight));
+        if (selected.Count > 0 && !selected.Any(x => x >= firstVisible && x < firstVisible + room))
         {
+            firstVisible = selected.Min();
+        }
+
+        firstVisible = Math.Max(0, Math.Min(firstVisible, options.Count - room));
+        var lines = new List<TextLine>();
+        var highlights = new List<PdfRectangle>();
+        var bottom = frame.Height - frame.Margin - lineHeight;
+        for (var i = firstVisible; i < options.Count && bottom + lineHeight > area.Bottom; i++)
+        {
+            lines.Add(new TextLine(font.Encode(options[i]), 2 * frame.Margin, bottom + font.Descent(size)));
             if (selected.Contains(i))
             {
-                operations.Add(new SetNonStrokeColorDeviceRgb(0.6, 0.75, 0.86));
-                operations.Add(new AppendRectangle(inner.Left, inner.Top - ((i + 1) * lineHeight), inner.Width, lineHeight));
-                operations.Add(FillPathNonZeroWinding.Value);
+                highlights.Add(new PdfRectangle(frame.Margin, bottom, frame.Width - frame.Margin, bottom + lineHeight));
             }
+
+            bottom -= lineHeight;
+        }
+
+        var isFaithful = lines.All(x => x.X + font.Width(x.Text, size) <= area.Right + 0.5);
+        return new Layout(frame, 0, font, size, appearance.Color, 0, lines, highlights, isFaithful);
+    }
+
+    /// <summary>The appearance of a text or choice field.</summary>
+    public IndirectReferenceToken Create(Layout layout)
+    {
+        var operations = new List<IGraphicsStateOperation>();
+        DrawBackgroundAndBorder(operations, layout.Frame, layout.Cells);
+
+        var area = layout.Frame.Area;
+        operations.Add(new BeginMarkedContent(NameToken.Create("Tx")));
+        operations.Add(Push.Value);
+        operations.Add(new AppendRectangle(area.Left, area.Bottom, area.Width, area.Height));
+        operations.Add(ModifyClippingByNonZeroWindingIntersect.Value);
+        operations.Add(EndPath.Value);
+        foreach (var highlight in layout.Highlights)
+        {
+            operations.Add(new SetNonStrokeColorDeviceRgb(0.6, 0.75, 0.86));
+            operations.Add(new AppendRectangle(highlight.Left, highlight.Bottom, highlight.Width, highlight.Height));
+            operations.Add(FillPathNonZeroWinding.Value);
         }
 
         operations.Add(BeginText.Value);
-        StartText(operations, size, appearance.Color);
-        for (var i = 0; i < options.Count; i++)
+        operations.Add(new SetFontAndSize(FontName, layout.Size));
+        operations.Add(FillColor(layout.Color));
+        foreach (var line in layout.Lines)
         {
-            var baseline = inner.Top - (i * lineHeight) - font.Ascent(size) - ((lineHeight - size) / 2);
-            operations.Add(new SetTextMatrix([1, 0, 0, 1, inner.Left + 1, baseline]));
-            operations.Add(new ShowText(font.Encode(options[i])));
+            operations.Add(new SetTextMatrix([1, 0, 0, 1, line.X, line.Y]));
+            operations.Add(new ShowText(line.Text));
         }
 
         operations.Add(EndText.Value);
         operations.Add(Pop.Value);
         operations.Add(EndMarkedContent.Value);
-        return Write(operations, frame, font);
+        return Write(operations, layout.Frame, layout.Font);
     }
 
-    /// <summary>The "on" and "Off" appearances of a check box that has none: a check mark, and the empty box.</summary>
-    public (IndirectReferenceToken On, IndirectReferenceToken Off) CreateCheckBox(DictionaryToken widget)
+    /// <summary>Whether a widget has a solid border or none. Dashed, beveled, inset and underlined ones are drawn as solid ones.</summary>
+    public bool HasSolidBorder(DictionaryToken widget) =>
+        objects.Get<DictionaryToken>(widget, BorderStyleKey) is { } style
+            ? objects.Get<NameToken>(style, NameToken.S)?.Data is not ("D" or "B" or "I" or "U")
+            : objects.Get<ArrayToken>(widget, NameToken.Border) is not { Length: > 3 } border || objects.Resolve<ArrayToken>(border[3]) is not { Length: > 0 };
+
+    /// <summary>Whether a widget has a background or a border.</summary>
+    public bool HasFrame(DictionaryToken widget) => Frame.Of(objects, widget) is { Background: not null } or { HasBorder: true };
+
+    /// <summary>
+    /// Whether a check box asks for a check mark, and not for another character of ZapfDingbats such as the cross. It is always
+    /// drawn with a check mark.
+    /// </summary>
+    public bool HasCheckMark(DictionaryToken widget) =>
+        objects.Get<DictionaryToken>(widget, AppearanceCharacteristicsKey) is not { } characteristics
+        || objects.GetText(characteristics, NameToken.Ca) is null or "" or "3" or "4";
+
+    /// <summary>The appearance of a check box or radio button that is off: only its background and border.</summary>
+    public IndirectReferenceToken CreateEmptyBox(DictionaryToken widget)
     {
         var frame = Frame.Of(objects, widget);
-        var off = new List<IGraphicsStateOperation>();
-        DrawBackgroundAndBorder(off, frame);
+        var operations = new List<IGraphicsStateOperation>();
+        DrawBackgroundAndBorder(operations, frame);
+        return Write(operations, frame, null);
+    }
 
-        var on = new List<IGraphicsStateOperation>(off);
+    /// <summary>The appearance of a check box that is on, with a check mark.</summary>
+    public IndirectReferenceToken CreateCheckedBox(FormField field, DictionaryToken widget)
+    {
+        var frame = Frame.Of(objects, widget);
+        var operations = new List<IGraphicsStateOperation>();
+        DrawBackgroundAndBorder(operations, frame);
+
         var (w, h) = (frame.Width, frame.Height);
-        on.Add(Push.Value);
-        on.Add(new SetLineWidth(Math.Max(1, Math.Min(w, h) / 10)));
-        on.Add(new SetStrokeColorDeviceGray(0));
-        on.Add(new BeginNewSubpath(w * 0.2, h * 0.5));
-        on.Add(new AppendStraightLineSegment(w * 0.42, h * 0.25));
-        on.Add(new AppendStraightLineSegment(w * 0.8, h * 0.78));
-        on.Add(StrokePath.Value);
-        on.Add(Pop.Value);
-
-        return (Write(on, frame, null), Write(off, frame, null));
+        operations.Add(Push.Value);
+        operations.Add(new SetLineWidth(Math.Max(1, Math.Min(w, h) / 10)));
+        operations.Add(StrokeColor(ReadDefaultAppearance(field, widget).Color));
+        operations.Add(new BeginNewSubpath(w * 0.2, h * 0.5));
+        operations.Add(new AppendStraightLineSegment(w * 0.42, h * 0.25));
+        operations.Add(new AppendStraightLineSegment(w * 0.8, h * 0.78));
+        operations.Add(StrokePath.Value);
+        operations.Add(Pop.Value);
+        return Write(operations, frame, null);
     }
 
-    private static void StartText(List<IGraphicsStateOperation> operations, double size, IReadOnlyList<double> color)
+    /// <summary>
+    /// The first baseline of lines whose capital letters and digits are centered. In a low field, they move up for the descenders
+    /// of the last line, as far as the capital letters of the first one allow.
+    /// </summary>
+    private static double CenterLines(int count, StandardFontText font, double size, PdfRectangle area)
     {
-        operations.Add(new SetFontAndSize(FontName, size));
-        operations.Add(FillColor(color));
+        var capHeight = font.CapHeight(size);
+        var toLast = (count - 1) * font.LineHeight(size);
+        var centered = area.Bottom + ((area.Height - capHeight - toLast) / 2) + toLast;
+        return Math.Max(centered, Math.Min(area.Bottom + font.Descent(size) + toLast, area.Top - capHeight));
     }
 
-    private static double AutoSize(StandardFontText font, byte[] line, PdfRectangle inner)
+    /// <summary>The start of a line. One that does not fit within the margins may use them.</summary>
+    private static double AlignX(double width, int alignment, Frame frame)
     {
-        var size = Math.Min(12, inner.Height / ((font.Ascent(1) + font.Descent(1)) * 1.1));
-        var width = font.Width(line, size);
-        if (width > inner.Width - 2 && width > 0)
+        var x = alignment switch
         {
-            size *= (inner.Width - 2) / width;
+            1 => (frame.Width - width) / 2,
+            2 => frame.Width - (2 * frame.Margin) - width,
+            _ => 2 * frame.Margin,
+        };
+
+        return Math.Max(frame.Area.Left, Math.Min(x, frame.Area.Right - width));
+    }
+
+    /// <summary>
+    /// Breaks a paragraph that is too wide, between words or, if a word is too wide itself, within it. A paragraph or word that
+    /// fits without the margins stays in one piece: some software makes fields hardly wider than their text.
+    /// </summary>
+    private static IEnumerable<byte[]> Wrap(StandardFontText font, byte[] text, double size, Frame frame)
+    {
+        // Where each character starts, so that no part of a long text is measured twice.
+        var positions = new double[text.Length + 1];
+        for (var i = 0; i < text.Length; i++)
+        {
+            positions[i + 1] = positions[i] + font.Width([text[i]], size);
         }
 
-        return Math.Max(4, size);
-    }
+        double WidthOf(int from, int to) => positions[to] - positions[from];
+        bool IsBreak(int index) => index == text.Length || text[index] == Space;
 
-    private static double AlignX(StandardFontText font, byte[] line, double size, int alignment, PdfRectangle inner) => alignment switch
-    {
-        1 => inner.Left + ((inner.Width - font.Width(line, size)) / 2),
-        2 => inner.Right - 1 - font.Width(line, size),
-        _ => inner.Left + 1,
-    };
-
-    /// <summary>Breaks text into lines at line breaks and, where a line is too wide, between words.</summary>
-    private static List<byte[]> Wrap(StandardFontText font, string text, double size, double width)
-    {
-        var lines = new List<byte[]>();
-        foreach (var paragraph in text.Replace("\r\n", "\n").Split('\n'))
+        if (WidthOf(0, text.Length) <= frame.Area.Width)
         {
-            var current = string.Empty;
-            foreach (var word in paragraph.Split(' '))
+            yield return text;
+            yield break;
+        }
+
+        for (var start = 0; start < text.Length;)
+        {
+            var end = start + 1;
+            while (end < text.Length && WidthOf(start, end + 1) <= frame.Width - (4 * frame.Margin))
             {
-                var candidate = current.Length == 0 ? word : current + " " + word;
-                if (current.Length > 0 && font.Width(font.Encode(candidate), size) > width)
-                {
-                    lines.Add(font.Encode(current));
-                    current = word;
-                }
-                else
-                {
-                    current = candidate;
-                }
+                end++;
             }
 
-            lines.Add(font.Encode(current));
+            if (!IsBreak(end))
+            {
+                var wordEnd = end;
+                while (!IsBreak(wordEnd) && WidthOf(start, wordEnd) <= frame.Area.Width)
+                {
+                    wordEnd++;
+                }
+
+                var space = Array.LastIndexOf(text, Space, end - 1, end - start);
+                end = space > start ? space : WidthOf(start, wordEnd) <= frame.Area.Width ? wordEnd : end;
+            }
+
+            // The spaces at which the line breaks belong to neither line.
+            var next = end;
+            while (next < text.Length && text[next] == Space)
+            {
+                next++;
+            }
+
+            while (next > end && end > start + 1 && text[end - 1] == Space)
+            {
+                end--;
+            }
+
+            yield return text.AsSpan(start, end - start).ToArray();
+            start = next;
+        }
+    }
+
+    /// <summary>The font, size and color of a widget. The widgets of a field may differ in them.</summary>
+    private DefaultAppearance ReadDefaultAppearance(FormField field, DictionaryToken widget) =>
+        DefaultAppearance.Parse(objects.GetText(widget, NameToken.Da) ?? field.DefaultAppearance);
+
+    private (StandardFontText Font, DefaultAppearance Appearance) ResolveFont(FormField field, DictionaryToken widget, DictionaryToken? resources)
+    {
+        var appearance = ReadDefaultAppearance(field, widget);
+        var (name, flags) = FindFont(appearance.FontName, resources);
+        return (StandardFontText.Get(ToStandardFont(name, flags)), appearance);
+    }
+
+    /// <summary>The name and the flags of the font that the resources call so. If they do not have it, the name has to do.</summary>
+    private (string? Name, FontDescriptorFlags Flags) FindFont(string? name, DictionaryToken? resources)
+    {
+        if (name is null || resources is null
+            || objects.Get<DictionaryToken>(resources, NameToken.Font) is not { } fonts
+            || objects.Get<DictionaryToken>(fonts, NameToken.Create(name)) is not { } font)
+        {
+            return (name, FontDescriptorFlags.None);
         }
 
-        return lines;
+        var flags = objects.Get<DictionaryToken>(font, NameToken.FontDescriptor) is { } descriptor
+            ? objects.Get<NumericToken>(descriptor, NameToken.Flags)?.Int ?? 0
+            : 0;
+        return (objects.Get<NameToken>(font, NameToken.BaseFont)?.Data, (FontDescriptorFlags)flags);
     }
 
-    private (StandardFontText Font, DefaultAppearance Appearance) ResolveFont(FormField field, DictionaryToken? resources)
+    /// <summary>The standard font closest to a font, by its name and the flags of its descriptor.</summary>
+    internal static Standard14Font ToStandardFont(string? name, FontDescriptorFlags flags = FontDescriptorFlags.None)
     {
-        var appearance = DefaultAppearance.Parse(field.DefaultAppearance);
-        var baseFont = appearance.FontName is { } name && resources is not null
-            && objects.Get<DictionaryToken>(resources, NameToken.Font) is { } fonts
-            && objects.Get<DictionaryToken>(fonts, NameToken.Create(name)) is { } font
-            ? objects.Get<NameToken>(font, NameToken.BaseFont)?.Data
-            : appearance.FontName;
+        bool Has(string part) => name?.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0;
 
-        return (StandardFontText.Get(ToStandardFont(baseFont)), appearance);
-    }
-
-    /// <summary>The standard font closest to a font name: its family by name, bold and italic by suffix.</summary>
-    internal static Standard14Font ToStandardFont(string? name)
-    {
-        name ??= string.Empty;
-        var bold = name.IndexOf("Bold", StringComparison.OrdinalIgnoreCase) >= 0;
-        var italic = name.IndexOf("Italic", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("Oblique", StringComparison.OrdinalIgnoreCase) >= 0;
-        if (name.IndexOf("Cour", StringComparison.OrdinalIgnoreCase) >= 0)
+        // Some software sets the flag for serifs in all descriptors.
+        var isSans = Has("Sans") || Has("Arial") || Has("Helv");
+        var bold = Has("Bold") || (flags & FontDescriptorFlags.ForceBold) != 0;
+        var italic = Has("Italic") || Has("Oblique") || (flags & FontDescriptorFlags.Italic) != 0;
+        if (Has("Cour") || (Has("Mono") && !Has("Monotype")) || (flags & FontDescriptorFlags.FixedPitch) != 0)
         {
             return (bold, italic) switch
             {
@@ -297,7 +429,7 @@ internal sealed class FieldAppearance(ObjectAccess objects, StampRenderer render
             };
         }
 
-        if (name.IndexOf("Times", StringComparison.OrdinalIgnoreCase) >= 0 || name.StartsWith("TiRo", StringComparison.Ordinal))
+        if (!isSans && (Has("Times") || Has("TiRo") || Has("Serif") || (flags & FontDescriptorFlags.Serif) != 0))
         {
             return (bold, italic) switch
             {
@@ -317,21 +449,28 @@ internal sealed class FieldAppearance(ObjectAccess objects, StampRenderer render
         };
     }
 
-    private static void DrawBackgroundAndBorder(List<IGraphicsStateOperation> operations, Frame frame)
+    private static void DrawBackgroundAndBorder(List<IGraphicsStateOperation> operations, Frame frame, int cells = 0)
     {
-        if (frame.Background is { Count: > 0 } background)
+        if (frame.Background is { } background)
         {
             operations.Add(FillColor(background));
             operations.Add(new AppendRectangle(0, 0, frame.Width, frame.Height));
             operations.Add(FillPathNonZeroWinding.Value);
         }
 
-        if (frame.BorderColor is { Count: > 0 } border && frame.BorderWidth > 0)
+        if (frame.HasBorder)
         {
             var half = frame.BorderWidth / 2;
-            operations.Add(StrokeColor(border));
+            operations.Add(StrokeColor(frame.BorderColor!));
             operations.Add(new SetLineWidth(frame.BorderWidth));
             operations.Add(new AppendRectangle(half, half, frame.Width - frame.BorderWidth, frame.Height - frame.BorderWidth));
+            for (var i = 1; i < cells; i++)
+            {
+                var x = frame.Width * i / cells;
+                operations.Add(new BeginNewSubpath(x, half));
+                operations.Add(new AppendStraightLineSegment(x, frame.Height - half));
+            }
+
             operations.Add(StrokePath.Value);
         }
     }
@@ -363,32 +502,95 @@ internal sealed class FieldAppearance(ObjectAccess objects, StampRenderer render
             .With(NameToken.Type, NameToken.Xobject)
             .With(NameToken.Subtype, NameToken.Form)
             .With(NameToken.Bbox, new ArrayToken([new NumericToken(0), new NumericToken(0), new NumericToken(frame.Width), new NumericToken(frame.Height)]))
-            .With(NameToken.Matrix, frame.Matrix);
-
-        if (font is not null)
-        {
-            var standardFont = ToStandardFont(font.PostScriptName);
-            dictionary = dictionary.With(NameToken.Resources, new DictionaryToken(new Dictionary<NameToken, IToken>
-            {
-                [NameToken.Font] = new DictionaryToken(new Dictionary<NameToken, IToken> { [FontName] = renderer.GetFont(standardFont) }),
-            }));
-        }
+            .With(NameToken.Matrix, frame.Matrix)
+            .With(NameToken.Resources, font is null // Without resources, Preview on macOS ignores the colors.
+                ? DictionaryToken.Empty
+                : new DictionaryToken(new Dictionary<NameToken, IToken>
+                {
+                    [NameToken.Font] = new DictionaryToken(new Dictionary<NameToken, IToken> { [FontName] = renderer.GetFont(ToStandardFont(font.PostScriptName)) }),
+                }));
 
         return objects.Add(new StreamToken(dictionary, stream.Data));
     }
 
-    /// <summary>The widget's size as its appearance is drawn (turned by <c>/MK /R</c>), its colors and border.</summary>
-    private sealed record Frame(double Width, double Height, ArrayToken Matrix, IReadOnlyList<double>? Background, IReadOnlyList<double>? BorderColor, double BorderWidth)
+    /// <summary>A line of text and the start of its baseline.</summary>
+    internal sealed record TextLine(byte[] Text, double X, double Y)
     {
+        public bool IsBlank => Text.All(x => x == Space);
+    }
+
+    /// <summary>How a text or choice field is drawn.</summary>
+    /// <param name="Frame">Its size, colors and border.</param>
+    /// <param name="Cells">The number of cells of a comb, which lines separate if the field has a border; otherwise 0.</param>
+    /// <param name="Font">The font.</param>
+    /// <param name="Size">The font size.</param>
+    /// <param name="Color">The color of the text.</param>
+    /// <param name="Alignment">The alignment of the text, see <see cref="FormField"/>.</param>
+    /// <param name="Lines">The text.</param>
+    /// <param name="Highlights">The areas behind the selected options of a list.</param>
+    /// <param name="IsFaithful">
+    /// Whether this shows the text as viewers do, as there is enough room for all of it. Of a list, that is only about the width.
+    /// </param>
+    internal sealed record Layout(
+        Frame Frame,
+        int Cells,
+        StandardFontText Font,
+        double Size,
+        IReadOnlyList<double> Color,
+        int Alignment,
+        IReadOnlyList<TextLine> Lines,
+        IReadOnlyList<PdfRectangle> Highlights,
+        bool IsFaithful)
+    {
+        /// <summary>
+        /// Whether an appearance with the same text looks about like this. Some software leaves out borders and backgrounds, or
+        /// ignores the alignment, the cells of a comb or the font size. The font may be another one, whose text is narrower or
+        /// wider and may have a line more or less.
+        /// </summary>
+        public bool Resembles(AppearanceContent appearance)
+        {
+            if (appearance.ShapeCount < (Frame.HasBorder ? Math.Max(1, Cells) : Frame.Background is null ? 0 : 1))
+            {
+                return false;
+            }
+
+            var lines = Lines.Where(x => !x.IsBlank).ToList();
+            if (lines.Count == 0)
+            {
+                return true;
+            }
+
+            var actual = appearance.TextArea;
+            var expected = new PdfRectangle(lines.Min(x => x.X), lines.Min(x => x.Y), lines.Max(x => x.X + Font.Width(x.Text, Size)), lines.Max(x => x.Y));
+            bool IsNear(double x, double y) => Math.Abs(x - y) <= 5;
+            var isAligned = (Cells, Alignment) switch
+            {
+                (> 0, _) => IsNear(actual.Left, expected.Left) && IsNear(actual.Right, expected.Right),
+                (_, 1) => IsNear(actual.Centroid.X, expected.Centroid.X),
+                (_, 2) => IsNear(actual.Right, expected.Right),
+                _ => IsNear(actual.Left, expected.Left),
+            };
+            return isAligned
+                && Math.Abs(appearance.FontSize - Size) <= Size / 4
+                && Math.Abs(actual.Top - expected.Top) <= Math.Max(5, Size / 4)
+                && Math.Abs(actual.Height - expected.Height) <= Math.Max(1.5 * Size, expected.Height / 4);
+        }
+    }
+
+    /// <summary>The widget's size as its appearance is drawn (turned by <c>/MK /R</c>), its colors and border.</summary>
+    internal sealed record Frame(double Width, double Height, ArrayToken Matrix, IReadOnlyList<double>? Background, IReadOnlyList<double>? BorderColor, double BorderWidth)
+    {
+        /// <summary>The area within the border.</summary>
+        public PdfRectangle Area => new(BorderWidth, BorderWidth, Width - BorderWidth, Height - BorderWidth);
+
+        public bool HasBorder => BorderColor is not null && BorderWidth > 0;
+
+        /// <summary>The distance of the options of a list from the edge of the field. That of text is twice as much.</summary>
+        public double Margin => Math.Max(1, BorderWidth);
+
         public static Frame Of(ObjectAccess objects, DictionaryToken widget)
         {
-            var rectangle = (objects.Get<ArrayToken>(widget, NameToken.Rect)?.Data ?? [])
-                .Select(x => objects.Resolve<NumericToken>(x)?.Double ?? 0)
-                .ToArray();
-            var (width, height) = rectangle.Length == 4
-                ? (Math.Abs(rectangle[2] - rectangle[0]), Math.Abs(rectangle[3] - rectangle[1]))
-                : (0d, 0d);
-
+            var (width, height) = objects.GetRectangle(widget, NameToken.Rect) is { } rectangle ? (rectangle.Width, rectangle.Height) : (0, 0);
             var characteristics = objects.Get<DictionaryToken>(widget, AppearanceCharacteristicsKey);
             var rotation = characteristics is null ? 0 : (((objects.Get<NumericToken>(characteristics, NameToken.R)?.Int ?? 0) % 360) + 360) % 360;
             if (rotation is 90 or 270)
@@ -404,9 +606,12 @@ internal sealed class FieldAppearance(ObjectAccess objects, StampRenderer render
                 _ => (1, 0, 0, 1),
             };
 
+            // /BS has replaced /Border. Without either, a border is one point wide (ISO 32000-2, 12.5.4).
             var borderColor = Colors(objects, characteristics, "BC");
-            var borderStyle = objects.Get<DictionaryToken>(widget, BorderStyleKey);
-            var borderWidth = borderColor is null ? 0 : objects.Get<NumericToken>(borderStyle ?? DictionaryToken.Empty, NameToken.W)?.Double ?? 1;
+            var lineWidth = objects.Get<DictionaryToken>(widget, BorderStyleKey) is { } borderStyle
+                ? objects.Get<NumericToken>(borderStyle, NameToken.W)
+                : objects.Get<ArrayToken>(widget, NameToken.Border) is { Length: > 2 } border ? objects.Resolve<NumericToken>(border[2]) : null;
+            var borderWidth = borderColor is null ? 0 : lineWidth?.Double ?? 1;
 
             return new Frame(
                 width,

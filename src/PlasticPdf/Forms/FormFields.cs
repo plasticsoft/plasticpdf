@@ -13,7 +13,10 @@ internal sealed record FieldWidget(IndirectReference Reference, int? PageNumber)
 /// <param name="FieldType"><c>Tx</c>, <c>Btn</c>, <c>Ch</c> or <c>Sig</c>.</param>
 /// <param name="Flags">The field flags.</param>
 /// <param name="DefaultAppearance">The default appearance string, from the field or the form.</param>
-/// <param name="Alignment">The alignment of text: 0 left, 1 centered, 2 right.</param>
+/// <param name="Alignment">The alignment of text, from the field or the form: 0 left, 1 centered, 2 right.</param>
+/// <param name="MaxLength">The largest number of characters of a text field, or 0.</param>
+/// <param name="Options">The options of a choice field. ISO 32000-2 does not let fields inherit them, but viewers do.</param>
+/// <param name="Value">The value in the document, from the field or an ancestor; a signature field with one is signed.</param>
 /// <param name="Widgets">The annotations that show the field.</param>
 internal sealed record FormField(
     string Name,
@@ -22,6 +25,9 @@ internal sealed record FormField(
     int Flags,
     string? DefaultAppearance,
     int Alignment,
+    int MaxLength,
+    ArrayToken? Options,
+    IToken? Value,
     IReadOnlyList<FieldWidget> Widgets)
 {
     public bool IsCheckBox => FieldType == "Btn" && (Flags & (FieldFlags.Radio | FieldFlags.PushButton)) == 0;
@@ -41,8 +47,10 @@ internal static class FieldFlags
     public const int PushButton = 1 << 16;
     public const int Combo = 1 << 17;
     public const int Edit = 1 << 18;
+    public const int FileSelect = 1 << 20;
     public const int MultiSelect = 1 << 21;
     public const int Comb = 1 << 24;
+    public const int RichText = 1 << 25;
 }
 
 /// <summary>
@@ -55,10 +63,16 @@ internal sealed class FormFields
     private static readonly NameToken FlagsKey = NameToken.Create("Ff");
     private static readonly NameToken DefaultAppearanceKey = NameToken.Create("DA");
     private static readonly NameToken AlignmentKey = NameToken.Create("Q");
+    private static readonly NameToken MaxLengthKey = NameToken.Create("MaxLen");
+    private static readonly NameToken OptionsKey = NameToken.Create("Opt");
+    private static readonly NameToken NeedAppearancesKey = NameToken.Create("NeedAppearances");
+
+    /// <summary>How deep fields may be nested. PdfPig has the same limit, as a document could otherwise use up the stack.</summary>
+    private const int MaxDepth = 64;
 
     private readonly ObjectAccess objects;
     private readonly PageEditor pages;
-    private Dictionary<string, FormField>? fields;
+    private (List<FormField> Listed, List<FormField> Unlisted)? fields;
 
     public FormFields(ObjectAccess objects, PageEditor pages)
     {
@@ -66,19 +80,40 @@ internal sealed class FormFields
         this.pages = pages;
     }
 
-    /// <summary>The form dictionary as it is now, and its reference if it is an indirect object.</summary>
-    public (DictionaryToken? Form, IndirectReference? Reference) ReadForm()
+    /// <summary>The form dictionary as it is now, or <c>null</c> if the document has none.</summary>
+    /// <remarks>
+    /// Some software lets the catalog refer to any stream, whose dictionary then asks viewers to draw the fields. They do so.
+    /// </remarks>
+    public DictionaryToken? ReadForm() => objects.Get<IToken>(Catalog, NameToken.AcroForm) switch
     {
-        var catalog = objects.Get(objects.Document.Structure.Trailer.Root) as DictionaryToken;
-        if (catalog is null || !catalog.TryGet(NameToken.AcroForm, out var value))
-        {
-            return (null, null);
-        }
+        DictionaryToken form => form,
+        StreamToken stream when stream.StreamDictionary.TryGet(NeedAppearancesKey, out var request) => DictionaryToken.Empty.With(NeedAppearancesKey, request),
+        _ => null,
+    };
 
-        return (objects.Resolve<DictionaryToken>(value), value is IndirectReferenceToken reference ? reference.Data : null);
+    /// <summary>Whether <see cref="ReplaceForm"/> can change the form, or add one.</summary>
+    public bool CanReplaceForm => FormReference is not null || objects.CanReplace(CatalogReference);
+
+    /// <summary>Replaces the form dictionary, or adds one.</summary>
+    public void ReplaceForm(DictionaryToken form)
+    {
+        if (FormReference is { } reference)
+        {
+            objects.Replace(reference, form);
+        }
+        else
+        {
+            objects.Replace(CatalogReference, Catalog.With(NameToken.AcroForm, form));
+        }
     }
 
-    public IReadOnlyCollection<FormField> All => Load().Values;
+    /// <summary>All fields of the form. In damaged documents, several may have the same name.</summary>
+    public IReadOnlyList<FormField> All => (fields ??= Load()).Listed;
+
+    /// <summary>
+    /// Fields that only the pages have, as some software copies pages without the list of the form. Viewers draw them all the same.
+    /// </summary>
+    public IReadOnlyList<FormField> Unlisted => (fields ??= Load()).Unlisted;
 
     public FormField Get(string name)
     {
@@ -87,71 +122,119 @@ internal sealed class FormFields
             throw new ArgumentNullException(nameof(name));
         }
 
-        if (Load().TryGetValue(name, out var field))
+        if (All.LastOrDefault(x => x.Name == name) is { } field)
         {
             return field;
         }
 
-        var known = Load().Keys.OrderBy(x => x, StringComparer.Ordinal).Take(20).ToList();
+        var known = All.Select(x => x.Name).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
         throw new ArgumentException(
             known.Count == 0
                 ? "The document has no form fields."
-                : $"The document has no field named '{name}'. Fields: {string.Join(", ", known)}{(Load().Count > known.Count ? ", …" : string.Empty)}.",
+                : $"The document has no field named '{name}'. Fields: {string.Join(", ", known.Take(20))}{(known.Count > 20 ? ", …" : string.Empty)}.",
             nameof(name));
     }
 
-    private Dictionary<string, FormField> Load()
-    {
-        if (fields is not null)
-        {
-            return fields;
-        }
+    private IndirectReference CatalogReference => objects.Document.Structure.Trailer.Root;
 
-        fields = new Dictionary<string, FormField>(StringComparer.Ordinal);
-        var (form, _) = ReadForm();
-        if (form is null)
+    private DictionaryToken Catalog =>
+        objects.Get(CatalogReference) as DictionaryToken ?? throw new NotSupportedException("The document catalog is not a dictionary.");
+
+    /// <summary>
+    /// The form's own object; <c>null</c> if the catalog has the form itself or none, or refers to something else: some software
+    /// lets it refer to the content of a page.
+    /// </summary>
+    private IndirectReference? FormReference =>
+        Catalog.TryGet(NameToken.AcroForm, out var value) && value is IndirectReferenceToken reference
+        && objects.Resolve<DictionaryToken>(reference) is not null && objects.CanReplace(reference.Data)
+            ? reference.Data
+            : null;
+
+    private (List<FormField> Listed, List<FormField> Unlisted) Load()
+    {
+        List<FormField> listed = [], unlisted = [];
+        if (ReadForm() is not { } form)
         {
-            return fields;
+            return (listed, unlisted);
         }
 
         var widgetPages = FindWidgetPages();
-        var formAppearance = objects.Get<StringToken>(form, DefaultAppearanceKey)?.Data;
+        var defaults = new Inherited(null, 0, objects.GetText(form, DefaultAppearanceKey), objects.Get<NumericToken>(form, AlignmentKey)?.Int ?? 0, 0, null, null);
         var visited = new HashSet<IndirectReference>();
         foreach (var root in objects.Get<ArrayToken>(form, NameToken.Fields)?.Data ?? [])
         {
             if (root is IndirectReferenceToken reference)
             {
-                Walk(reference.Data, null, new Inherited(null, 0, formAppearance, 0), widgetPages, visited);
+                Walk(listed, reference.Data, null, defaults, widgetPages, visited, 1);
             }
         }
 
-        return fields;
+        foreach (var annotation in widgetPages.Keys.Where(x => !visited.Contains(x)))
+        {
+            if (objects.Resolve<DictionaryToken>(new IndirectReferenceToken(annotation)) is { } widget
+                && objects.Get<NameToken>(widget, NameToken.Subtype)?.Data == NameToken.Widget.Data)
+            {
+                Walk(unlisted, FindRoot(annotation, widget), null, defaults, widgetPages, visited, 1);
+            }
+        }
+
+        return (listed, unlisted);
     }
 
-    private sealed record Inherited(string? FieldType, int Flags, string? DefaultAppearance, int Alignment);
-
-    private void Walk(IndirectReference reference, string? parentName, Inherited inherited, Dictionary<IndirectReference, int> widgetPages, HashSet<IndirectReference> visited)
+    /// <summary>The topmost ancestor of a widget: its name, type and value may come from there.</summary>
+    private IndirectReference FindRoot(IndirectReference reference, DictionaryToken dictionary)
     {
-        if (!visited.Add(reference) || objects.Resolve<DictionaryToken>(new IndirectReferenceToken(reference)) is not { } dictionary)
+        for (var depth = 1; depth < MaxDepth && dictionary.TryGet(NameToken.Parent, out var value) && value is IndirectReferenceToken parent; depth++)
+        {
+            if (objects.Resolve<DictionaryToken>(parent) is not { } ancestor)
+            {
+                break;
+            }
+
+            (reference, dictionary) = (parent.Data, ancestor);
+        }
+
+        return reference;
+    }
+
+    private sealed record Inherited(string? FieldType, int Flags, string? DefaultAppearance, int Alignment, int MaxLength, ArrayToken? Options, IToken? Value);
+
+    private void Walk(
+        List<FormField> found,
+        IndirectReference reference,
+        string? parentName,
+        Inherited inherited,
+        Dictionary<IndirectReference, int> widgetPages,
+        HashSet<IndirectReference> visited,
+        int depth)
+    {
+        if (depth > MaxDepth || !visited.Add(reference) || objects.Resolve<DictionaryToken>(new IndirectReferenceToken(reference)) is not { } dictionary)
         {
             return;
         }
 
-        var partial = objects.Get<StringToken>(dictionary, NameToken.T)?.Data;
+        var partial = objects.GetText(dictionary, NameToken.T);
         var name = partial is null ? parentName : parentName is null ? partial : parentName + "." + partial;
         var own = new Inherited(
             objects.Get<NameToken>(dictionary, FieldTypeKey)?.Data ?? inherited.FieldType,
             objects.Get<NumericToken>(dictionary, FlagsKey)?.Int ?? inherited.Flags,
-            objects.Get<StringToken>(dictionary, DefaultAppearanceKey)?.Data ?? inherited.DefaultAppearance,
-            objects.Get<NumericToken>(dictionary, AlignmentKey)?.Int ?? inherited.Alignment);
+            objects.GetText(dictionary, DefaultAppearanceKey) ?? inherited.DefaultAppearance,
+            objects.Get<NumericToken>(dictionary, AlignmentKey)?.Int ?? inherited.Alignment,
+            objects.Get<NumericToken>(dictionary, MaxLengthKey)?.Int ?? inherited.MaxLength,
+            objects.Get<ArrayToken>(dictionary, OptionsKey) ?? inherited.Options,
+            objects.Get<IToken>(dictionary, NameToken.V) ?? inherited.Value);
 
-        var kids = (objects.Get<ArrayToken>(dictionary, NameToken.Kids)?.Data ?? []).OfType<IndirectReferenceToken>().ToList();
-        var childFields = kids.Where(x => objects.Resolve<DictionaryToken>(x) is { } kid && kid.ContainsKey(NameToken.T)).ToList();
+        // Damaged documents may refer to kids that are missing.
+        var kids = (objects.Get<ArrayToken>(dictionary, NameToken.Kids)?.Data ?? [])
+            .OfType<IndirectReferenceToken>()
+            .Where(x => objects.Resolve<DictionaryToken>(x) is not null)
+            .ToList();
+        var childFields = kids.Where(x => objects.Resolve<DictionaryToken>(x)!.ContainsKey(NameToken.T)).ToList();
         if (childFields.Count > 0)
         {
             foreach (var child in childFields)
             {
-                Walk(child.Data, name, own, widgetPages, visited);
+                Walk(found, child.Data, name, own, widgetPages, visited, depth + 1);
             }
 
             return;
@@ -167,7 +250,7 @@ internal sealed class FormFields
             ? kids.Select(x => Widget(x.Data, widgetPages)).ToList()
             : [Widget(reference, widgetPages)];
 
-        fields![name] = new FormField(name, reference, own.FieldType, own.Flags, own.DefaultAppearance, own.Alignment, widgets);
+        found.Add(new FormField(name, reference, own.FieldType, own.Flags, own.DefaultAppearance, own.Alignment, own.MaxLength, own.Options, own.Value, widgets));
     }
 
     private FieldWidget Widget(IndirectReference reference, Dictionary<IndirectReference, int> widgetPages)

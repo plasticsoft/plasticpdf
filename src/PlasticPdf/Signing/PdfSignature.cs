@@ -17,7 +17,7 @@ public enum SignatureFormat
     Pkcs7,
 }
 
-/// <summary>A digital signature to add to a document with <see cref="PdfEditor.Sign"/>.</summary>
+/// <summary>A digital signature to add to a document with <see cref="PdfEditor.Sign"/> or <see cref="PdfEditor.SignField"/>.</summary>
 /// <remarks>
 /// The signature covers the whole document as it is written, including the other changes of the same edit. It is
 /// added as an incremental update, so earlier signatures stay valid.
@@ -33,7 +33,7 @@ public enum SignatureFormat
 /// </example>
 public sealed class PdfSignature
 {
-    private int pageNumber = 1;
+    private int? pageNumber;
 
     /// <summary>Describes a signature.</summary>
     /// <param name="certificate">The signer's certificate, with its private key.</param>
@@ -142,13 +142,16 @@ public sealed class PdfSignature
     /// </summary>
     public Uri? TimestampServer { get; set; }
 
-    /// <summary>The name of the signature field. Default: <c>Signature1</c>, or the next free number.</summary>
+    /// <summary>
+    /// The name of the new signature field. Default: <c>Signature1</c>, or the next free number. It must not be empty or have a
+    /// period. Not for <see cref="PdfEditor.SignField"/>, which signs an existing field.
+    /// </summary>
     public string? FieldName { get; set; }
 
-    /// <summary>The page of a visible signature. Default: 1.</summary>
+    /// <summary>The page of a visible signature. Default: 1. Not for <see cref="PdfEditor.SignField"/>.</summary>
     public int PageNumber
     {
-        get => pageNumber;
+        get => pageNumber ?? 1;
         set => pageNumber = value >= 1 ? value : throw new ArgumentOutOfRangeException(nameof(value), value, "Page numbers start at 1.");
     }
 
@@ -156,13 +159,17 @@ public sealed class PdfSignature
     /// Where the signature is shown, in PdfPig's page coordinates (origin at the bottom left of the page as the
     /// viewer shows it), so an area PdfPig found can be used. They are those of the page as it was opened, also if it was
     /// turned in the same edit. <c>null</c> (default): the signature is invisible.
+    /// Not for <see cref="PdfEditor.SignField"/>: an existing field has its own area.
     /// </summary>
     public PdfRectangle? Area { get; set; }
 
     /// <summary>
     /// The text of a visible signature; <c>\n</c> starts a new line. Default: the signer's name, the time of signing,
-    /// the reason and the location. It is written with Helvetica, as large as fits into <see cref="Area"/>;
-    /// characters outside Windows-1252 become <c>?</c>.
+    /// the reason and the location. It is written with Helvetica, as large as fits into the area;
+    /// characters outside Windows-1252 become <c>?</c>. An empty text leaves the area blank, which also keeps PDF/A.
     /// </summary>
     public string? AppearanceText { get; set; }
+
+    /// <summary>Whether the signature names a new field or says where to put it.</summary>
+    internal bool HasPlace => FieldName is not null || pageNumber is not null || Area is not null;
 }

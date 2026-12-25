@@ -4,6 +4,7 @@ using PlasticPdf.Signing;
 using PlasticPdf.Stamping;
 using PlasticPdf.TextLayers;
 using UglyToad.PdfPig;
+using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Graphics.Colors;
 using UglyToad.PdfPig.Tokens;
 using UglyToad.PdfPig.Writer;
@@ -37,8 +38,10 @@ public sealed class PdfEditor
     private readonly StampRenderer stampRenderer;
     private readonly TextLayerRenderer textLayerRenderer;
     private readonly Lazy<PdfAIdentification?> pdfA;
+    // Knows the fields of the form and which of them this edit has drawn.
     private FormEditor? formEditor;
     private PendingSignature? signature;
+    private bool hasNewSignatureField;
 
     /// <summary>Starts editing a document. The document must stay open until <see cref="Build()"/> was called.</summary>
     /// <param name="document">A document opened with PdfPig.</param>
@@ -211,21 +214,30 @@ public sealed class PdfEditor
     /// <param name="value">
     /// For a text field the text (<c>\n</c> starts a new line in a multiline field); for a list or combo box one of its
     /// options, by export value or displayed text; for a radio button group the name of one of its buttons; for a
-    /// check box the name of its "on" state, or <c>Off</c>.
+    /// check box the name of its "on" state, or <c>Off</c>. If a check box is a choice of several boxes with different states,
+    /// only the box with this state is checked.
     /// </param>
     /// <remarks>
     /// Appearances are written with the standard font closest to the field's font; characters outside Windows-1252
-    /// show as <c>?</c> there, while the field's value keeps them. As that font is not embedded, text and choice fields
-    /// of PDF/A documents are refused, see <see cref="AllowPdfAViolations"/>. The XFA part of a hybrid form is removed, so that
-    /// viewers do not show its old data.
+    /// show as <c>?</c> there, and those of a symbol font as letters, while the field's value keeps them. As that font is not
+    /// embedded, text and choice fields of PDF/A documents are refused, see <see cref="AllowPdfAViolations"/>. The scripts of a
+    /// field do not run, so an amount that a viewer would show with its currency shows as it is given. The XFA part of a hybrid
+    /// form is removed, so that viewers do not show its old data.
     /// </remarks>
     /// <exception cref="ArgumentException">There is no such field, or the value is not one of its options.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// It is a text or choice field, and the document claims PDF/A, see <see cref="AllowPdfAViolations"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">It is a push button or a signature field.</exception>
     public void SetFieldValue(string name, string value) => Forms.SetValue(name, value);
 
     /// <summary>Checks or clears a check box.</summary>
     /// <param name="name">The field's fully qualified name, see <see cref="SetFieldValue"/>.</param>
     /// <param name="isChecked">Whether the box is checked.</param>
-    /// <exception cref="ArgumentException">There is no such field, or it is not a check box.</exception>
+    /// <exception cref="ArgumentException">
+    /// There is no such field, or it is not a check box. Or it should be checked, but is a choice of several boxes with different
+    /// states: name one of them with <see cref="SetFieldValue"/>.
+    /// </exception>
     public void SetCheckBox(string name, bool isChecked) => Forms.SetCheckBox(name, isChecked);
 
     /// <summary>
@@ -233,11 +245,22 @@ public sealed class PdfEditor
     /// fields are removed, so the values can no longer be changed.
     /// </summary>
     /// <remarks>
-    /// Fields set in the same edit are flattened with their new values. Other annotations stay. To sign in the same edit,
-    /// flatten first.
+    /// <para>
+    /// Fields set in the same edit are flattened with their new values. Other annotations stay.
+    /// </para>
+    /// <para>
+    /// This removes all fields, also those for signatures, whether they are signed or not. So flatten a form before it is signed
+    /// for the first time, and before adding signature fields.
+    /// </para>
+    /// <para>
+    /// Fields without an appearance are drawn first, and outdated ones too if the form leaves it to the viewer to draw its fields
+    /// (<c>/NeedAppearances</c>), with the limits described at <see cref="SetFieldValue"/>. Radio and push buttons without an
+    /// appearance are left out.
+    /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">
-    /// The edit is already signed: a signature is a form field too, so flattening would remove it.
+    /// The edit is already signed or has a new signature field: both are form fields too, so flattening would remove them. Or a
+    /// text or choice field has to be drawn, and the document claims PDF/A, see <see cref="AllowPdfAViolations"/>.
     /// </exception>
     public void FlattenForm()
     {
@@ -246,40 +269,137 @@ public sealed class PdfEditor
             throw new InvalidOperationException("The edit is already signed, and flattening the form would remove the signature. Flatten the form before signing.");
         }
 
+        if (hasNewSignatureField)
+        {
+            throw new InvalidOperationException("Flattening the form would remove the signature field that was added in this edit. Flatten the form before adding it.");
+        }
+
         Forms.Flatten();
+        formEditor = null;
     }
 
     /// <summary>
-    /// Signs the document when it is built. The signature covers the whole document including the other changes of
-    /// this edit; one signature per edit.
+    /// Signs the document when it is built, in a new signature field. The signature covers the whole document including the
+    /// other changes of this edit; one signature per edit. To sign an empty field of the document, use <see cref="SignField"/>.
     /// </summary>
     /// <param name="signature">The signature.</param>
     /// <remarks>
+    /// <para>
     /// Turn pages before signing: the text of a visible signature is upright for the rotation the page has when this is
     /// called. If the page is turned later, the signature turns with it.
+    /// </para>
+    /// <para>
+    /// Some forms leave it to the viewer to draw their fields (<c>/NeedAppearances</c>), for example those made with
+    /// LibreOffice. Acrobat and other viewers then may not show signatures. The first signature therefore ends this:
+    /// fields whose appearance is missing or outdated are drawn as by <see cref="SetFieldValue"/>. Signing must not change
+    /// what the document shows, though. If PlasticPdf cannot draw the form as viewers do, it stays as it is, and these viewers
+    /// still may not show the signature. This is so, for example, with an amount that a script formats, characters outside
+    /// Windows-1252, a symbol font, more text than the field has room for, or a radio button without an appearance, and if
+    /// the document claims PDF/A, see <see cref="AllowPdfAViolations"/>. PdfPig's <c>AcroForm.NeedAppearances</c> of the signed
+    /// document tells whether the form has stayed.
+    /// </para>
+    /// <para>
+    /// If nobody has to fill in the form any more, call <see cref="FlattenForm"/> before the first signature. Its remarks say what
+    /// the fields then look like.
+    /// </para>
     /// </remarks>
+    /// <exception cref="ArgumentException">
+    /// <see cref="PdfSignature.FieldName"/> is empty or has a period, or the document has no page <see cref="PdfSignature.PageNumber"/>.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The edit is already signed, the field name is taken, or the signature is visible and the document claims PDF/A
-    /// (its text would use a font that is not embedded; invisible signatures keep PDF/A), see <see cref="AllowPdfAViolations"/>.
+    /// (its text would use a font that is not embedded; invisible signatures and those with an empty
+    /// <see cref="PdfSignature.AppearanceText"/> keep PDF/A), see <see cref="AllowPdfAViolations"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// The document is damaged so that PdfPig cannot replace the page or the form, or this version of .NET does not support what the
+    /// signature needs, see <see cref="PdfSignature"/>.
     /// </exception>
     public void Sign(PdfSignature signature)
     {
-        if (signature is null)
+        RequireFirstSignature(signature);
+        this.signature = PendingSignature.SignNewField(objects, pageEditor, stampRenderer, signature, RequirePdfAConformance);
+        formEditor?.Reload();
+    }
+
+    /// <summary>
+    /// Signs the document like <see cref="Sign"/>, but in an empty signature field that it already has, or that was added
+    /// with <see cref="AddSignatureField"/>.
+    /// </summary>
+    /// <param name="name">The field's fully qualified name, see <see cref="SetFieldValue"/>.</param>
+    /// <param name="signature">
+    /// The signature. The field has its own name, page and area, so <see cref="PdfSignature.FieldName"/>,
+    /// <see cref="PdfSignature.PageNumber"/> and <see cref="PdfSignature.Area"/> must not be set. If the area is visible, so is
+    /// the signature.
+    /// </param>
+    /// <remarks>
+    /// <para>
+    /// If the author of the field chose fields to lock when it is signed, the signature says so, and validators report later
+    /// changes to them. What the author only recommends for the signature, such as its format, is not applied; set it yourself.
+    /// Forms that leave it to the viewer to draw their fields are treated as described at <see cref="Sign"/>. Flattening such a
+    /// form would remove the field, though: use <see cref="Sign"/> after that.
+    /// </para>
+    /// <para>
+    /// PlasticPdf does not check whether the signatures that the document already has allow another one. The author can
+    /// certify a document so that every change breaks the certification, and a signature can lock the field of the next one.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentException">
+    /// The document has no signature field with this name, or the signature has a name, page or area for a new field.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The edit or the field is already signed, several fields have this name, the field requires a time stamp and the
+    /// signature has no <see cref="PdfSignature.TimestampServer"/>, or the signature is visible and the document claims PDF/A,
+    /// see <see cref="Sign"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// The field has requirements for its signature (required seed values) that PlasticPdf cannot check, for example a list of
+    /// allowed reasons, or one of the reasons at <see cref="Sign"/>.
+    /// </exception>
+    public void SignField(string name, PdfSignature signature)
+    {
+        if (name is null)
         {
-            throw new ArgumentNullException(nameof(signature));
+            throw new ArgumentNullException(nameof(name));
         }
 
-        if (this.signature is not null)
+        RequireFirstSignature(signature);
+        this.signature = PendingSignature.SignExistingField(objects, pageEditor, stampRenderer, name, signature, RequirePdfAConformance);
+        formEditor?.Reload();
+    }
+
+    /// <summary>
+    /// Adds an empty signature field for someone else to sign, in a viewer or with <see cref="SignField"/>. A document can
+    /// have several, one for each signer.
+    /// </summary>
+    /// <param name="name">The name of the field. It must not have a period.</param>
+    /// <param name="pageNumber">The 1-based page number.</param>
+    /// <param name="area">
+    /// Where the signature will be shown, in the same coordinates as <see cref="PdfSignature.Area"/>. Without width and height,
+    /// the field is invisible, and so will be the signature.
+    /// </param>
+    /// <remarks>
+    /// Add the fields for all signers before the first one signs: after that, a new field is a change that validators may
+    /// report. The page looks the same until the field is signed, but viewers in which it can be signed may mark it. Turn pages
+    /// before adding fields, as with <see cref="Sign"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The name is empty or has a period, or the document has no such page.</exception>
+    /// <exception cref="InvalidOperationException">The document already has a field with this name.</exception>
+    /// <exception cref="NotSupportedException">The document is damaged so that PdfPig cannot replace the page or the form.</exception>
+    public void AddSignatureField(string name, int pageNumber, PdfRectangle area)
+    {
+        if (name is null)
         {
-            throw new InvalidOperationException("The edit is already signed. Sign the result again for a further signature.");
+            throw new ArgumentNullException(nameof(name));
         }
 
-        if (signature.Area is not null)
-        {
-            RequirePdfAConformance("A visible signature");
-        }
-
-        this.signature = PendingSignature.Add(objects, pageEditor, stampRenderer, signature);
+        var page = pageEditor.GetPage(pageNumber);
+        var fields = new SignatureFields(objects, pageEditor, stampRenderer);
+        var fieldName = fields.ChooseName(name);
+        fields.RequireReplaceable(page.Reference);
+        fields.Add(fieldName, page, SignatureAppearance.ToUserSpace(page, area), text: null, signature: null);
+        hasNewSignatureField = true;
+        formEditor?.Reload();
     }
 
     /// <summary>Writes the original document followed by the incremental update.</summary>
@@ -320,6 +440,8 @@ public sealed class PdfEditor
             return builder.Build();
         }
 
+        PrepareForm();
+
         // A signature larger than the room reserved for it makes the update be written once more with enough room.
         for (var attempt = 0; ; attempt++)
         {
@@ -358,6 +480,39 @@ public sealed class PdfEditor
 
         var pdf = await BuildAsync(cancellationToken).ConfigureAwait(false);
         await output.WriteAsync(pdf, 0, pdf.Length, cancellationToken).ConfigureAwait(false);
+    }
+
+    private void RequireFirstSignature(PdfSignature signature)
+    {
+        if (signature is null)
+        {
+            throw new ArgumentNullException(nameof(signature));
+        }
+
+        if (this.signature is not null)
+        {
+            throw new InvalidOperationException("The edit is already signed. Sign the result again for a further signature.");
+        }
+    }
+
+    /// <summary>
+    /// Lets viewers show the signature if it is the first one, see <see cref="Sign"/>. PDF/A does not allow the text that this may
+    /// need. Only done when the document is built, as fields can also be set after signing.
+    /// </summary>
+    private void PrepareForm()
+    {
+        try
+        {
+            if (RequiredPdfA is null)
+            {
+                Forms.DrawRequestedAppearances();
+            }
+        }
+        catch (Exception)
+        {
+            // The signature does not need this, so damaged fields or metadata must not prevent it. Viewers then still draw the fields,
+            // as the request for that goes last.
+        }
     }
 
     /// <summary>The PDF/A level changes have to keep; <c>null</c> if the document claims none or may be violated.</summary>

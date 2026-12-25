@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using PlasticPdf.Internal;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
@@ -63,21 +65,34 @@ internal static class TestDocuments
         return builder.Build();
     }
 
+    /// <summary>
+    /// Damages a document: its cross-reference table no longer lists an object. PdfPig finds the object by searching the file, but
+    /// cannot replace it.
+    /// </summary>
+    public static byte[] WithUnlistedObject(byte[] input, Func<PdfDocument, IndirectReference> getObject)
+    {
+        using var document = PdfDocument.Open(input);
+        var offset = document.Structure.CrossReferenceTable.ObjectOffsets[getObject(document)].Value1;
+        var latin1 = Encoding.GetEncoding("ISO-8859-1");
+        return latin1.GetBytes(latin1.GetString(input).Replace(offset.ToString("D10", CultureInfo.InvariantCulture) + " 00000 n", "0000000000 65535 f"));
+    }
+
     /// <summary>Gives the document XMP metadata, for example a PDF/A identification.</summary>
-    public static byte[] WithXmpMetadata(byte[] input, string xml)
+    public static byte[] WithXmpMetadata(byte[] input, string xml) => WithCatalogEntry(input, "Metadata", new StreamToken(
+        new DictionaryToken(new Dictionary<NameToken, IToken>
+        {
+            [NameToken.Type] = NameToken.Metadata,
+            [NameToken.Subtype] = NameToken.Create("XML"),
+        }),
+        Encoding.UTF8.GetBytes(xml)));
+
+    /// <summary>Gives the catalog an entry that refers to a new object.</summary>
+    public static byte[] WithCatalogEntry(byte[] input, string key, IToken value)
     {
         using var document = PdfDocument.Open(input);
         var builder = new PdfIncrementalUpdateBuilder(document);
-        var metadata = builder.AddObject(new StreamToken(
-            new DictionaryToken(new Dictionary<NameToken, IToken>
-            {
-                [NameToken.Type] = NameToken.Metadata,
-                [NameToken.Subtype] = NameToken.Create("XML"),
-            }),
-            System.Text.Encoding.UTF8.GetBytes(xml)));
-        var root = document.Structure.Trailer.Root;
-        var catalog = (DictionaryToken)document.Structure.GetObject(root).Data;
-        builder.ReplaceObject(root, catalog.With(NameToken.Metadata, metadata));
+        var catalog = document.Structure.Catalog.CatalogDictionary.With(NameToken.Create(key), builder.AddObject(value));
+        builder.ReplaceObject(document.Structure.Trailer.Root, catalog);
         return builder.Build();
     }
 
