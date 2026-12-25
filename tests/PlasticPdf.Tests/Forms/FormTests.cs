@@ -515,7 +515,8 @@ public sealed class FormTests
 
         var megabytes = TestForms.MeasureMegabytes(() => editor.SetCheckBox("status", false));
 
-        Assert.InRange(megabytes, 0, 100);
+        // It takes 20 MB, but 200 on .NET Framework, which needs more to compress the appearances. Reading all boxes for each one takes 340.
+        Assert.InRange(megabytes, 0, 250);
         Assert.Equal(("Off", string.Join(" ", Enumerable.Repeat("Off", 1000))), ReadBoxes(editor.Build()));
     }
 
