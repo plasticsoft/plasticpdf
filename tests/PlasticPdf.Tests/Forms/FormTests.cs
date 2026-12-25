@@ -3,6 +3,7 @@ using System.Text;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.AcroForms;
 using UglyToad.PdfPig.AcroForms.Fields;
+using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Tokens;
 
 namespace PlasticPdf.Tests.Forms;
@@ -28,7 +29,7 @@ public sealed class FormTests
         var result = Edit(TestForms.Create(), e => e.SetFieldValue("address.street", "Main Street 1"));
 
         using var document = PdfDocument.Open(result);
-        var widget = Widgets(document).Single(x => x.Data.TryGetValue("T", out var name) && ((StringToken)name).Data == "street");
+        var widget = Widgets(document).Single(x => x.Data.TryGetValue("T", out var name) && name is StringToken { Data: "street" });
         var appearance = Appearance(document, widget);
         Assert.Contains(Hex("Main Street 1") + " Tj", appearance);
         Assert.Contains("0 0 1 rg", appearance);
@@ -46,6 +47,73 @@ public sealed class FormTests
         var appearance = Appearance(document, Field(document, "notes").Dictionary);
         Assert.True(CountOf(appearance, " Tj") >= 3, appearance);
         Assert.Contains(Hex("Second paragraph") + " Tj", appearance);
+
+        // The field has no default appearance of its own, so the text looks as the form says.
+        Assert.Contains("0 0.5 0 rg", appearance);
+    }
+
+    [Theory]
+    [InlineData("First\nSecond")]
+    [InlineData("First\rSecond")]
+    [InlineData("First\r\nSecond")]
+    [InlineData("First\u2028Second")]
+    [InlineData("First\u2029Second")]
+    public void SetFieldValue_Multiline_StartsANewLineAtEveryKindOfLineBreak(string text)
+    {
+        var result = Edit(TestForms.Create(), e => e.SetFieldValue("notes", text));
+
+        using var document = PdfDocument.Open(result);
+        var appearance = Appearance(document, Field(document, "notes").Dictionary);
+        Assert.Contains(Hex("First") + " Tj", appearance);
+        Assert.Contains(Hex("Second") + " Tj", appearance);
+    }
+
+    [Fact]
+    public void SetFieldValue_SingleLine_ShowsLineBreaksAndTabsAsSpaces()
+    {
+        var result = Edit(TestForms.Create(), e => e.SetFieldValue("name", "Main Street 1\r\n12345\tBerlin"));
+
+        using var document = PdfDocument.Open(result);
+        Assert.Contains(Hex("Main Street 1 12345 Berlin") + " Tj", Appearance(document, Field(document, "name").Dictionary));
+    }
+
+    [Fact]
+    public void SetFieldValue_DrawsEveryWidgetInItsOwnFontAndAlignment()
+    {
+        var input = TestForms.WithFields(TestDocuments.WithPages(1), (page, add) =>
+        [
+            add(TestForms.Dictionary(
+                ("FT", TestForms.Name("Tx")), ("T", new StringToken("twice")), ("DA", TestForms.HexText("/Helv 10 Tf 0 g")), ("Q", new NumericToken(1)),
+                ("Kids", new ArrayToken([add(Kid(page)), add(Kid(page, ("DA", new StringToken("/Cour 8 Tf 1 0 0 rg")), ("Q", new NumericToken(2))))])))),
+        ]);
+
+        using var document = PdfDocument.Open(Edit(input, e => e.SetFieldValue("twice", "12")));
+
+        var appearances = Widgets(document).Select(x => Appearance(document, x)).ToList();
+        Assert.Contains(" 10 Tf\n0 g\n1 0 0 1 44.44 ", appearances[0]); // The field is 100 wide and each digit 5.56.
+        Assert.Contains(" 8 Tf\n1 0 0 rg\n1 0 0 1 88.4 ", appearances[1]); // The padding is 2 and each digit 4.8 wide.
+
+        static DictionaryToken Kid(IToken page, params (string Key, IToken Value)[] entries) => TestForms.Dictionary(
+        [
+            ("Type", TestForms.Name("Annot")), ("Subtype", TestForms.Name("Widget")), ("P", page), ("Rect", TestForms.Numbers(100, 500, 200, 520)), .. entries,
+        ]);
+    }
+
+    [Fact]
+    public void SetFieldValue_Password_DoesNotShowTheText()
+    {
+        var input = TestForms.WithFields(TestDocuments.WithPages(1), (page, add) =>
+        [
+            add(TestForms.Dictionary(
+                ("Type", TestForms.Name("Annot")), ("Subtype", TestForms.Name("Widget")), ("FT", TestForms.Name("Tx")), ("T", new StringToken("password")),
+                ("Ff", new NumericToken(1 << 13)), ("Rect", TestForms.Numbers(100, 500, 200, 520)), ("P", page))),
+        ]);
+
+        using var document = PdfDocument.Open(Edit(input, e => e.SetFieldValue("password", "secret")));
+
+        var field = Field(document, "password").Dictionary;
+        Assert.Equal("secret", ((StringToken)field.Data["V"]).Data);
+        Assert.Contains(Hex("******") + " Tj", Appearance(document, field));
     }
 
     [Fact]
@@ -71,6 +139,25 @@ public sealed class FormTests
             Assert.Equal("FR", ((StringToken)field.Dictionary.Data["V"]).Data);
             Assert.Contains(Hex("France") + " Tj", Appearance(document, field.Dictionary));
         }
+    }
+
+    [Fact]
+    public void SetFieldValue_EditableCombo_TakesTextThatIsNoOption()
+    {
+        var input = TestForms.WithFields(TestDocuments.WithPages(1), (page, add) =>
+        [
+            add(TestForms.Dictionary(
+                ("Type", TestForms.Name("Annot")), ("Subtype", TestForms.Name("Widget")), ("FT", TestForms.Name("Ch")), ("T", new StringToken("color")),
+                ("Ff", new NumericToken((1 << 17) | (1 << 18))), ("Opt", new ArrayToken([new StringToken("Red")])), ("I", TestForms.Numbers(0)),
+                ("Rect", TestForms.Numbers(100, 500, 200, 520)), ("P", page))),
+        ]);
+
+        using var document = PdfDocument.Open(Edit(input, e => e.SetFieldValue("color", "Own text")));
+
+        var field = Field(document, "color").Dictionary;
+        Assert.Equal("Own text", ((StringToken)field.Data["V"]).Data);
+        Assert.False(field.ContainsKey(TestForms.Name("I")));
+        Assert.Contains(Hex("Own text") + " Tj", Appearance(document, field));
     }
 
     [Fact]
@@ -105,6 +192,47 @@ public sealed class FormTests
 
         var exception = Assert.Throws<ArgumentException>(() => editor.SetFieldValue("street", "x"));
         Assert.Contains("address.street", exception.Message);
+    }
+
+    [Theory]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(20_000)]
+    public void SetFieldValue_FindsFieldsAsDeepAsPdfPigDoes(int depth)
+    {
+        var input = TestForms.WithFields(TestDocuments.WithPages(1), (page, add) =>
+        {
+            // The objects are numbered one after the other, and the parent of each field comes next.
+            static IToken Parent(IndirectReferenceToken previous) => new IndirectReferenceToken(new IndirectReference(previous.Data.ObjectNumber + 2, 0));
+
+            var field = add(NullToken.Instance);
+            field = add(TestForms.Dictionary(
+                ("Type", TestForms.Name("Annot")), ("Subtype", TestForms.Name("Widget")), ("FT", TestForms.Name("Tx")), ("T", new StringToken("deep")),
+                ("Rect", TestForms.Numbers(100, 500, 200, 520)), ("P", page), ("Parent", Parent(field))));
+            for (var i = 1; i < depth; i++)
+            {
+                field = add(TestForms.Dictionary(
+                    [("T", new StringToken("x")), ("Kids", new ArrayToken([field])), .. i < depth - 1 ? new[] { ("Parent", Parent(field)) } : []]));
+            }
+
+            return [field];
+        });
+
+        using var document = PdfDocument.Open(input);
+        Assert.True(document.TryGetForm(out var form));
+        var isFound = Flatten(form.Fields).Any(x => x.Information.PartialName == "deep");
+        Assert.Equal(depth <= 64, isFound);
+
+        var editor = new PdfEditor(document);
+        var name = string.Concat(Enumerable.Repeat("x.", depth - 1)) + "deep";
+        if (isFound)
+        {
+            editor.SetFieldValue(name, "Found");
+        }
+        else
+        {
+            Assert.Throws<ArgumentException>(() => editor.SetFieldValue(name, "Found"));
+        }
     }
 
     [Fact]
@@ -149,6 +277,124 @@ public sealed class FormTests
         {
             Assert.Equal("Off", ((NameToken)Field(document, "newsletter").Dictionary.Data["AS"]).Data);
         }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SetCheckBox_ReplacesAnAppearanceThatViewersCannotShow(bool isChecked)
+    {
+        // Without a bounding box, as some software writes it.
+        var input = TestForms.WithFields(TestDocuments.WithPages(1), (page, add) =>
+        {
+            var mark = add(new StreamToken(DictionaryToken.Empty, Encoding.ASCII.GetBytes("BT /ZaDb 10 Tf (4) Tj ET")));
+            return [add(CheckBox(page, ("AP", TestForms.Dictionary(("N", TestForms.Dictionary(("terms", mark)))))))];
+        });
+
+        using var document = PdfDocument.Open(Edit(input, e => e.SetCheckBox("box", isChecked)));
+
+        var box = Field(document, "box").Dictionary;
+        Assert.Equal(isChecked ? "terms" : "Off", ((NameToken)box.Data["AS"]).Data);
+        var states = (DictionaryToken)((DictionaryToken)box.Data["AP"]).Data["N"];
+        Assert.Equal(["Off", "terms"], states.Data.Keys.OrderBy(x => x, StringComparer.Ordinal));
+        foreach (var state in states.Data.Values)
+        {
+            Assert.True(((StreamToken)document.Structure.GetObject(((IndirectReferenceToken)state).Data).Data).StreamDictionary.ContainsKey(NameToken.Bbox));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SetCheckBox_ReplacesAnAppearanceWithoutStates(bool isChecked)
+    {
+        // It would show the same whether the box is checked or not.
+        var input = TestForms.WithFields(TestDocuments.WithPages(1), (page, add) =>
+        {
+            var mark = add(new StreamToken(TestForms.Dictionary(("BBox", TestForms.Numbers(0, 0, 15, 15))), Encoding.ASCII.GetBytes("0 0 9 9 re f")));
+            return [add(CheckBox(page, ("AP", TestForms.Dictionary(("N", mark)))))];
+        });
+
+        using var document = PdfDocument.Open(Edit(input, e => e.SetCheckBox("box", isChecked)));
+
+        var box = Field(document, "box").Dictionary;
+        Assert.Equal(isChecked ? "Yes" : "Off", ((NameToken)box.Data["AS"]).Data);
+        var states = (DictionaryToken)((DictionaryToken)box.Data["AP"]).Data["N"];
+        Assert.Equal((2, 0), (CountOf(Content(document, states.Data["Yes"]), " l "), CountOf(Content(document, states.Data["Off"]), " l ")));
+    }
+
+    [Theory]
+    [InlineData("/ZaDb 0 Tf 1 0 0 rg", "1 0 0 RG")]
+    [InlineData("/ZaDb 0 Tf 0 1 1 0 k", "0 1 1 0 K")]
+    [InlineData(null, "0 G")]
+    public void SetCheckBox_DrawsTheMarkInTheColorOfTheField(string? defaultAppearance, string expected)
+    {
+        var input = TestForms.WithFields(TestDocuments.WithPages(1), (page, add) =>
+            [add(CheckBox(page, defaultAppearance is null ? [] : [("DA", new StringToken(defaultAppearance))]))]);
+
+        using var document = PdfDocument.Open(Edit(input, e => e.SetCheckBox("box", true)));
+
+        var states = (DictionaryToken)((DictionaryToken)Field(document, "box").Dictionary.Data["AP"]).Data["N"];
+        Assert.Contains(expected + "\n", Content(document, states.Data["Yes"]));
+
+        // Without resources, some viewers ignore the colors.
+        var mark = (StreamToken)document.Structure.GetObject(((IndirectReferenceToken)states.Data["Yes"]).Data).Data;
+        Assert.True(mark.StreamDictionary.ContainsKey(NameToken.Resources));
+    }
+
+    [Fact]
+    public void SetFieldValue_ChecksOnlyTheBoxWithTheState()
+    {
+        // One of several choices, such as the filing status in a tax form: a single field whose boxes have different states.
+        string[] states = ["single", "married", "widowed"];
+        var pdf = Boxes(states);
+
+        foreach (var value in new[] { "married", "widowed", "Off", "single" })
+        {
+            pdf = Edit(pdf, e =>
+            {
+                e.SetFieldValue("status", value);
+                Assert.Throws<ArgumentException>(() => e.SetFieldValue("status", "divorced"));
+                Assert.Throws<ArgumentException>(() => e.SetFieldValue("status", string.Empty));
+                Assert.Throws<ArgumentException>(() => e.SetCheckBox("status", true));
+            });
+
+            Assert.Equal((value, string.Join(" ", states.Select(x => x == value ? x : "Off"))), ReadBoxes(pdf));
+        }
+
+        Assert.Equal(("Off", "Off Off Off"), ReadBoxes(Edit(pdf, e => e.SetCheckBox("status", false))));
+    }
+
+    [Theory]
+    [InlineData("On On", "On", "On")]
+    [InlineData("On On", "Yes On", "On")] // The first state that both have.
+    [InlineData("Yes", "Yes On")]
+    [InlineData("On On", "", "On")]
+    [InlineData("On On On", "Yes On", "On", "")]
+    [InlineData("Yes Yes", "", "")]
+    public void SetCheckBox_ChecksEveryBoxOfTheField(string expected, params string[] states)
+    {
+        var pdf = Edit(Boxes(states), e => e.SetCheckBox("status", true));
+
+        Assert.Equal((expected.Split(' ')[0], expected), ReadBoxes(pdf));
+    }
+
+    /// <summary>A form with a single field that has several check boxes, given by the names of their "on" states.</summary>
+    private static byte[] Boxes(params string[] states) => TestForms.WithFields(TestDocuments.WithPages(1), (page, add) =>
+    {
+        IToken mark = add(new StreamToken(TestForms.Dictionary(("BBox", TestForms.Numbers(0, 0, 15, 15))), Encoding.ASCII.GetBytes("0 0 9 9 re f")));
+        var boxes = states.Select(x => (IToken)add(TestForms.Dictionary(
+            ("Type", TestForms.Name("Annot")), ("Subtype", TestForms.Name("Widget")), ("P", page), ("Rect", TestForms.Numbers(100, 500, 115, 515)),
+            ("AS", TestForms.Name("Off")),
+            ("AP", TestForms.Dictionary(("N", TestForms.Dictionary([.. x.Split([' '], StringSplitOptions.RemoveEmptyEntries).Select(y => (y, mark))]))))))).ToList();
+        return [add(TestForms.Dictionary(("FT", TestForms.Name("Btn")), ("T", new StringToken("status")), ("Kids", new ArrayToken(boxes))))];
+    });
+
+    private static (string Value, string States) ReadBoxes(byte[] pdf)
+    {
+        using var document = PdfDocument.Open(pdf);
+        var states = document.GetPage(1, Token).GetAnnotations().Select(x => ((NameToken)x.AnnotationDictionary.Data["AS"]).Data);
+        return (((NameToken)Field(document, "status").Dictionary.Data["V"]).Data, string.Join(" ", states));
     }
 
     [Fact]
@@ -217,6 +463,48 @@ public sealed class FormTests
         Assert.Contains("Prefilled value", document.GetPage(1, Token).Text);
     }
 
+    [Theory]
+    [InlineData("Yes", 2)]
+    [InlineData("Off", 0)]
+    public void FlattenForm_DrawsCheckBoxesWithoutAppearance(string value, int lines)
+    {
+        var input = TestForms.WithFields(TestDocuments.WithPages(2), (page, add) =>
+            [add(CheckBox(page, ("V", TestForms.Name(value)), ("MK", TestForms.Dictionary(("BC", TestForms.Numbers(0))))))]);
+
+        using var document = PdfDocument.Open(Edit(input, e => e.FlattenForm()));
+
+        var resources = (DictionaryToken)document.GetPage(2, Token).Dictionary.Data["Resources"];
+        var box = Assert.Single(((DictionaryToken)resources.Data["XObject"]).Data).Value;
+        var content = Content(document, box);
+        Assert.Contains(" re\nS", content);
+        Assert.Equal(lines, CountOf(content, " l "));
+    }
+
+    [Theory]
+    [InlineData(false, 1)] // Without a request, viewers do not draw the box.
+    [InlineData(true, 0)]
+    public void FlattenForm_DrawsNothing_ForABoxThatShowsNothingWhileItIsOff(bool needAppearances, int borderWidth)
+    {
+        var input = TestForms.WithFields(TestDocuments.WithPages(1), (page, add) =>
+        {
+            var mark = add(new StreamToken(TestForms.Dictionary(("BBox", TestForms.Numbers(0, 0, 15, 15))), Encoding.ASCII.GetBytes("0 0 9 9 re f")));
+            return
+            [
+                add(CheckBox(
+                    page,
+                    ("AS", TestForms.Name("Off")),
+                    ("MK", TestForms.Dictionary(("BC", TestForms.Numbers(0)))),
+                    ("Border", TestForms.Numbers(0, 0, borderWidth)),
+                    ("AP", TestForms.Dictionary(("N", TestForms.Dictionary(("On", mark))))))),
+            ];
+        }, ("NeedAppearances", needAppearances ? BooleanToken.True : BooleanToken.False));
+
+        using var document = PdfDocument.Open(Edit(input, e => e.FlattenForm()));
+
+        Assert.False(((DictionaryToken)document.GetPage(1, Token).Dictionary.Data["Resources"]).Data.ContainsKey("XObject"));
+        Assert.Empty(document.GetPage(1, Token).GetAnnotations());
+    }
+
     [Fact]
     public void SetFieldValue_OnAPdfADocument_RefusesTextButNotCheckBoxes()
     {
@@ -245,6 +533,12 @@ public sealed class FormTests
         using var document = PdfDocument.Open(result);
         Assert.Contains("Jane", document.GetPage(1, Token).Text);
     }
+
+    private static DictionaryToken CheckBox(IToken page, params (string Key, IToken Value)[] entries) => TestForms.Dictionary(
+    [
+        ("Type", TestForms.Name("Annot")), ("Subtype", TestForms.Name("Widget")), ("FT", TestForms.Name("Btn")), ("T", new StringToken("box")),
+        ("Rect", TestForms.Numbers(100, 500, 115, 515)), ("P", page), ("F", new NumericToken(4)), .. entries,
+    ]);
 
     private static byte[] Edit(byte[] input, Action<PdfEditor> edit)
     {
@@ -281,11 +575,11 @@ public sealed class FormTests
         return page.GetAnnotations().Select(x => x.AnnotationDictionary);
     }
 
-    private static string Appearance(PdfDocument document, DictionaryToken widget)
+    private static string Appearance(PdfDocument document, DictionaryToken widget) => Content(document, ((DictionaryToken)widget.Data["AP"]).Data["N"]);
+
+    private static string Content(PdfDocument document, IToken reference)
     {
-        var appearances = (DictionaryToken)widget.Data["AP"];
-        var reference = (IndirectReferenceToken)appearances.Data["N"];
-        var stream = (StreamToken)document.Structure.GetObject(reference.Data).Data;
+        var stream = (StreamToken)document.Structure.GetObject(((IndirectReferenceToken)reference).Data).Data;
         return Encoding.ASCII.GetString(stream.Decode(document.Structure.FilterProvider).ToArray());
     }
 

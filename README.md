@@ -66,7 +66,7 @@ var editor = new PdfEditor(document);
 editor.SetFieldValue("name", "Jane Doe");
 editor.SetFieldValue("address.city", "Berlin");       // fully qualified names
 editor.SetFieldValue("country", "Germany");           // list and combo boxes: export value or displayed text
-editor.SetFieldValue("payment", "Invoice");           // radio buttons: the button's name
+editor.SetFieldValue("payment", "Invoice");           // radio buttons, or check boxes to choose from: the button's name
 editor.SetCheckBox("terms", true);
 editor.FlattenForm();                                  // optional: draw the fields into the pages and remove the form
 
@@ -74,7 +74,7 @@ File.WriteAllBytes("application-filled.pdf", editor.Build());
 ```
 
 Every set value gets an appearance, so all viewers show it, written with the standard font closest to the field's
-font.
+font. Characters outside Windows-1252 show as `?`, and scripts that format a value, for example as an amount, do not run.
 
 ### Signing
 
@@ -104,6 +104,51 @@ The signature is a PAdES signature (`ETSI.CAdES.detached`) by default, or `adbe.
 `Format = SignatureFormat.Pkcs7`. It is added as an incremental update, so earlier signatures stay valid, and it
 covers the other changes of the same edit. Time stamps need .NET 8 or later.
 
+**If several people sign**, add an empty signature field for each of them before the first one signs:
+
+```csharp
+editor.AddSignatureField("Seller", pageNumber: 1, new PdfRectangle(50, 40, 250, 100));
+editor.AddSignatureField("Buyer", pageNumber: 1, new PdfRectangle(350, 40, 550, 100));
+```
+
+Each of them signs their field in a PDF viewer or with PlasticPdf, one after the other. Every signature is an edit of its
+own, which starts with the document that the signer before returned:
+
+```csharp
+using var document = PdfDocument.Open("contract-signed-by-seller.pdf");
+var editor = new PdfEditor(document);
+editor.SignField("Buyer", new PdfSignature(certificate) { Reason = "Approved" });
+
+File.WriteAllBytes("contract-signed-by-both.pdf", await editor.BuildAsync());
+```
+
+`SignField` also signs the empty fields of documents that other software made. PdfPig finds them:
+
+```csharp
+using UglyToad.PdfPig.AcroForms;
+using UglyToad.PdfPig.AcroForms.Fields;
+using UglyToad.PdfPig.Tokens;
+
+var emptyFields = document.TryGetForm(out var form)
+    ? form.GetFields().OfType<AcroSignatureField>().Where(x => !x.Dictionary.ContainsKey(NameToken.V)).ToList()
+    : [];
+```
+
+- `SignField` needs the full name of a field, like `SetFieldValue`. PdfPig's `Information.PartialName` is only its last part,
+  for example `buyer` of `form.buyer`. If there is no field with a name, the exception lists the empty ones.
+- A field may lock other fields once it is signed. PlasticPdf writes this into the signature, and validators then report
+  later changes to those fields.
+- Fields with requirements for their signature that PlasticPdf cannot check, such as a list of allowed reasons, are refused.
+- PlasticPdf does not check whether earlier signatures allow further changes. The author of a document can certify it so
+  that even another signature breaks the certification.
+- Some forms leave it to the viewer to draw their fields, for example those made with LibreOffice. Acrobat and other viewers
+  then may not show signatures. The first signature therefore ends this and draws the fields whose appearance is missing or
+  outdated. If PlasticPdf cannot draw the form as viewers do, for example an amount that a script formats or characters outside
+  Windows-1252, the form stays as it is, and these viewers still may not show the signature. PdfPig's `form.NeedAppearances`
+  of the signed document is then still `true`.
+- If nobody has to fill in such a form any more, you can also call `FlattenForm` before the first signature. Amounts then show
+  without their format, and such characters as `?`. This removes all fields, also those for signatures, so add these afterwards.
+
 **If the private key is kept elsewhere**, in a hardware security module (HSM), on a smart card or in a cloud key service,
 pass it apart from the certificate, as an `RSA` or `ECDsa` object that signs there. The key stays where it is and only
 signs a hash. With an RSA key in Azure Key Vault, for example:
@@ -119,7 +164,8 @@ File.WriteAllBytes("contract-signed.pdf", await editor.BuildAsync());
   `certificate.GetECDsaPrivateKey()`. With the certificate alone, .NET does not ask for the PIN and signing fails.
 - Some .NET libraries for such devices and services have no `RSA` or `ECDsa` object, among them those of AWS KMS and Google
   Cloud KMS. Then derive a class from `RSA` or `ECDsa` that overrides `KeySize` and `SignHash` and calls the service. For
-  ECDSA, it has to return r and s one after the other, not the DER structure these two services answer with.
+  ECDSA, it has to return r and s one after the other, not the DER structure these two services answer with. Set
+  `HashAlgorithm` to the hash the key is made for, for example SHA-384 for a P-384 key; the default is SHA-256.
 - RSA keys have to allow PKCS #1 v1.5 signatures.
 
 Separate keys need .NET 8 or later.
@@ -245,8 +291,9 @@ bytes stay untouched, so existing signatures remain valid and the edit can be un
 **PDF/A documents** (and so ZUGFeRD and Factur-X invoices) require every font to be embedded. PlasticPdf writes text
 with standard fonts that it cannot embed yet, so for a document whose metadata claims PDF/A it refuses changes that
 write text, with an `InvalidOperationException`. Rotating pages works, and so does making scans searchable: the font of
-invisible text need not be embedded. Set `editor.AllowPdfAViolations = true` to write text anyway; the document then no
-longer conforms to the PDF/A it claims.
+invisible text need not be embedded. Signing works too; if the signature is visible, set its `AppearanceText` to `""` to leave
+the area blank. Set `editor.AllowPdfAViolations = true` to write text anyway; the document then no longer conforms to the
+PDF/A it claims.
 
 ## Packages
 

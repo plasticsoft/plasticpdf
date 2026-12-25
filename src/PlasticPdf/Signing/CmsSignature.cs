@@ -18,7 +18,8 @@ internal static class CmsSignature
 
     private static readonly Lazy<HttpClient> Http = new(() => new HttpClient { Timeout = TimeSpan.FromSeconds(60) });
 
-    public static async Task<byte[]> CreateAsync(byte[] signedBytes, PdfSignature signature, DateTimeOffset signingTime, CancellationToken cancellationToken)
+    public static async Task<byte[]> CreateAsync(
+        byte[] signedBytes, PdfSignature signature, SignatureFormat format, DateTimeOffset signingTime, CancellationToken cancellationToken)
     {
         var cms = new SignedCms(new ContentInfo(signedBytes), detached: true);
         var signer = new CmsSigner(SubjectIdentifierType.IssuerAndSerialNumber, signature.Certificate)
@@ -34,7 +35,7 @@ internal static class CmsSignature
 
         // PAdES identifies the signing certificate in a signed attribute and takes the claimed time from /M; the
         // signing-time attribute must not be present (ETSI EN 319 142-1, 6.3).
-        if (signature.Format == SignatureFormat.Pades)
+        if (format == SignatureFormat.Pades)
         {
             signer.SignedAttributes.Add(new AsnEncodedData(new Oid(SigningCertificateV2Oid), EncodeSigningCertificateV2(signature.Certificate)));
         }
