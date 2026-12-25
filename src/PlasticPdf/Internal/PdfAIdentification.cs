@@ -15,9 +15,10 @@ internal sealed record PdfAIdentification(int Part, string? Conformance)
     public override string ToString() => $"PDF/A-{Part.ToString(CultureInfo.InvariantCulture)}{Conformance?.ToLowerInvariant()}";
 
     /// <summary>Reads the identification, as attributes or as elements; <c>null</c> if the document claims none.</summary>
+    /// <exception cref="NotSupportedException">PdfPig cannot read the metadata.</exception>
     public static PdfAIdentification? Read(PdfDocument document)
     {
-        if (!document.TryGetXmpMetadata(out var metadata))
+        if (ReadMetadata(document) is not { } xml)
         {
             return null;
         }
@@ -28,7 +29,7 @@ internal sealed record PdfAIdentification(int Part, string? Conformance)
         {
             // Document type declarations are skipped and nothing external is resolved.
             var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null };
-            using var stream = new MemoryStream(metadata.GetXmlMemory().ToArray());
+            using var stream = new MemoryStream(xml);
             using var reader = XmlReader.Create(stream, settings);
             var hasNode = reader.Read();
             while (hasNode)
@@ -75,6 +76,22 @@ internal sealed record PdfAIdentification(int Part, string? Conformance)
         return int.TryParse(part?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)
             ? new PdfAIdentification(number, string.IsNullOrWhiteSpace(conformance) ? null : conformance!.Trim())
             : null;
+    }
+
+    private static byte[]? ReadMetadata(PdfDocument document)
+    {
+        try
+        {
+            return document.TryGetXmpMetadata(out var metadata) ? metadata.GetXmlMemory().ToArray() : null;
+        }
+        catch (Exception e) when (e is not ObjectDisposedException)
+        {
+            // PdfPig throws exceptions of many types for damaged objects.
+            throw new NotSupportedException(
+                "PdfPig cannot read the metadata of the document, which may claim PDF/A. " +
+                $"Set {nameof(PdfEditor)}.{nameof(PdfEditor.AllowPdfAViolations)} to make the change anyway.",
+                e);
+        }
     }
 
     private static void Assign(string name, string value, ref string? part, ref string? conformance)

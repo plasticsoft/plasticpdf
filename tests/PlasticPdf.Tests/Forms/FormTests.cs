@@ -278,6 +278,25 @@ public sealed class FormTests
     }
 
     [Fact]
+    public void FieldsWithTheSameName_StayAsTheyAre_IfOneIsOfAnotherKind()
+    {
+        var input = TestForms.WithFields(TestDocuments.WithPages(1), (page, add) =>
+        {
+            IToken Field(string name, string type, int flags = 0) => add(TestForms.Dictionary(
+                ("FT", TestForms.Name(type)), ("T", new StringToken(name)), ("Ff", new NumericToken(flags)), ("Rect", TestForms.Numbers(100, 500, 200, 520)), ("P", page)));
+            return [Field("text", "Tx"), Field("text", "Btn", 1 << 16), Field("box", "Btn"), Field("box", "Tx")];
+        });
+
+        var result = Edit(input, e =>
+        {
+            Assert.Throws<NotSupportedException>(() => e.SetFieldValue("text", "x"));
+            Assert.Throws<ArgumentException>(() => e.SetCheckBox("box", true));
+        });
+
+        Assert.DoesNotContain(" obj", Encoding.ASCII.GetString(result, input.Length, result.Length - input.Length));
+    }
+
+    [Fact]
     public void SetFieldValue_DoesNotCheckTheLengthOfText()
     {
         var input = WithField(new StringToken("field"), "Tx", ("MaxLen", new NumericToken(2)));
@@ -320,6 +339,18 @@ public sealed class FormTests
 
         var exception = Assert.Throws<ArgumentException>(() => editor.SetFieldValue("street", "x"));
         Assert.Contains("address.street", exception.Message);
+    }
+
+    [Fact]
+    public void Messages_NameAtMost20FieldsOrStates()
+    {
+        var names = Enumerable.Range(10, 21).Select(x => $"{x}").ToArray();
+        var fields = TestForms.WithFields(TestDocuments.WithPages(1), (_, add) =>
+            [.. names.Select(x => add(TestForms.Dictionary(("FT", TestForms.Name("Tx")), ("T", new StringToken(x)))))]);
+
+        var known = $": {string.Join(", ", names.Take(20))}, ….";
+        Edit(fields, e => Assert.Contains(known, Assert.Throws<ArgumentException>(() => e.SetFieldValue("x", "y")).Message));
+        Edit(Boxes(names), e => Assert.Contains(known, Assert.Throws<ArgumentException>(() => e.SetCheckBox("status", true)).Message));
     }
 
     [Theory]

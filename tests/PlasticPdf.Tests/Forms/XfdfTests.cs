@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -80,6 +81,7 @@ public sealed class XfdfTests
         using var document = PdfDocument.Open(TestDocuments.WithPages(1));
         using var form = PdfDocument.Open(TestForms.Create());
         var flattened = new PdfEditor(form);
+        Assert.Contains("<value>", Encoding.UTF8.GetString(flattened.ExportXfdf()));
         flattened.FlattenForm();
 
         Assert.EndsWith("xmlns=\"http://ns.adobe.com/xfdf/\"><fields /></xfdf>", Encoding.UTF8.GetString(new PdfEditor(document).ExportXfdf()));
@@ -362,16 +364,28 @@ public sealed class XfdfTests
     [Fact]
     public void ImportXfdf_NamesOnlySomeOfManyOptions()
     {
-        // Many fields can share the same options, so all of them could use up the memory.
-        var names = Enumerable.Range(1, 21).Select(x => $"{x}").ToArray();
+        // Many fields can share the same options, so all of them, or very long ones, could use up the memory.
+        var names = Enumerable.Range(1, 21).Select(x => x == 1 ? new string('1', 101) : $"{x}").ToArray();
         var pdf = Form(Choice("list", 0, null, names.Select(x => (x, x)).ToArray()), Buttons("group", Radio, names));
 
         Import(pdf, Values("list", "x") + Values("group", "x"), out var skipped);
 
-        var known = string.Join(", ", names.Take(20)) + ", ….";
+        var known = new string('1', 100) + "…, " + string.Join(", ", names.Skip(1).Take(19)) + ", ….";
         Assert.Equal(
             [$"'x' is not an option of the field 'list'. Options: {known}", $"'x' is not a button of the field 'group'. Buttons: {known}"],
             skipped.Select(x => x.Reason));
+    }
+
+    [Theory]
+    [InlineData(98, 100)]
+    [InlineData(99, 99)] // The emoji would be cut in half.
+    public void ImportXfdf_NamesLongOptionsInWholeCharacters(int letters, int length)
+    {
+        var option = new string('a', letters) + "\U0001F600b";
+
+        Import(Form(Choice("list", 0, null, (option, option))), Values("list", "x"), out var skipped);
+
+        Assert.EndsWith($": {option.Substring(0, length)}….", Assert.Single(skipped).Reason);
     }
 
     [Theory]
@@ -690,6 +704,20 @@ public sealed class XfdfTests
         Assert.Equal(["name=Jane", "newsletter=On"], Export(editor.Build()).Where(x => x.StartsWith("n", StringComparison.Ordinal)));
     }
 
+    [Fact]
+    public void FlattenForm_ShowsTheImportedValues()
+    {
+        using var document = PdfDocument.Open(TestForms.Create());
+        var editor = new PdfEditor(document);
+        editor.SetCheckBox("newsletter", true); // Reads all fields.
+        Assert.Empty(editor.ImportXfdf(File(Values("name", "Jane"))));
+
+        editor.FlattenForm();
+
+        using var result = PdfDocument.Open(editor.Build());
+        Assert.Contains("Jane", result.GetPage(1, TestContext.Current.CancellationToken).GetWords().Select(x => x.Text));
+    }
+
     [Theory]
     [InlineData("Jane", false)]
     [InlineData("Prefilled value", true)]
@@ -722,27 +750,42 @@ public sealed class XfdfTests
 
     [Theory]
     [InlineData("an object without content", true)]
+    [InlineData("an appearance without content", true)]
     [InlineData("a widget behind a second reference", true)]
+    [InlineData("a widget that is missing", true)]
+    [InlineData("a widget without content", false)] // Other software may find it and show the old value.
+    [InlineData("a widget without content behind a second reference", false)]
+    [InlineData("a widget with a wrong end", false)]
+    [InlineData("a list of widgets without content", false)]
     [InlineData("a value that cannot be decoded", true)]
     [InlineData("an option that cannot be decoded", false)]
     [InlineData("an entry that cannot be written", false)]
     public void ImportXfdf_IntoADamagedDocument_SetsAllFieldsThatItCan(string damage, bool isSet)
     {
         var undecodable = new StreamToken(Dictionary(("Filter", Name("Unknown"))), [1, 2, 3]);
+        IndirectReferenceToken? wrongEnd = null;
+        CreateField WithWidgets(Func<IToken, Func<IToken, IndirectReferenceToken>, IToken[]> createWidgets) => (page, add) =>
+            add(Dictionary(("T", new StringToken("b")), ("FT", Name("Tx")), ("Kids", new ArrayToken(createWidgets(page, add)))));
         var form = Form(
             Text("a", new StringToken("old")),
             (page, add) => (damage switch
             {
-                "an object without content" => Text("b", entries: ("BS", add(Name("Missing")))),
-                "a widget behind a second reference" => (_, _) => add(Dictionary(
-                    ("T", new StringToken("b")), ("FT", Name("Tx")), ("Kids", new ArrayToken([add(add(Dictionary(Widget(page))))])))),
+                "an object without content" => Text("b", entries: ("BS", add(Name("Unreadable")))),
+                "an appearance without content" => Text("b", entries: ("AP", add(Name("Unreadable")))),
+                "a widget behind a second reference" => WithWidgets((page, add) => [add(add(Dictionary(Widget(page))))]),
+                "a widget that is missing" => WithWidgets((page, add) => [add(Dictionary(Widget(page))), new IndirectReferenceToken(new IndirectReference(9999, 0))]),
+                "a widget without content" => WithWidgets((page, add) => [add(Dictionary(Widget(page))), add(Name("Unreadable"))]),
+                "a widget without content behind a second reference" => WithWidgets((page, add) => [add(Dictionary(Widget(page))), add(add(Name("Unreadable")))]),
+                "a widget with a wrong end" => WithWidgets((page, add) => [add(Dictionary(Widget(page))), wrongEnd = add(Dictionary(Widget(page)))]),
+                "a list of widgets without content" => Text("b", entries: ("Kids", add(Name("Unreadable")))),
                 "a value that cannot be decoded" => Text("b", add(undecodable)),
                 "an option that cannot be decoded" => Field("b", "Btn", ("Opt", new ArrayToken([add(undecodable)]))),
                 _ => Text("b", entries: ("MK", Dictionary(("CA", Name("Damaged"))))),
             })(page, add),
             Text("c"));
         var latin1 = Encoding.GetEncoding("ISO-8859-1");
-        var pdf = latin1.GetBytes(latin1.GetString(form).Replace("/Missing", "        ").Replace("/Damaged", " damaged"));
+        var pdf = TestDocuments.WithUnreadableObjects(latin1.GetBytes(latin1.GetString(form).Replace("/Damaged", " damaged")));
+        pdf = wrongEnd is null ? pdf : TestDocuments.WithWrongEnd(pdf, wrongEnd.Data);
         Assert.Equal(["a=old"], Export(pdf));
 
         var result = Import(pdf, Values("a", "x") + Values("b", "x") + Values("c", "x"), out var skipped);
@@ -751,16 +794,72 @@ public sealed class XfdfTests
         Assert.Equal(isSet ? [] : [damaged], skipped);
         Assert.Equal(isSet ? ["a=x", "b=x", "c=x"] : ["a=x", "c=x"], Export(result));
         using var document = PdfDocument.Open(result);
-        Assert.All(["a", "c"], x => Assert.True(Read(document, x).ContainsKey(NameToken.Ap)));
+        var widgets = document.GetPage(1, TestContext.Current.CancellationToken).GetAnnotations().Select(x => x.AnnotationDictionary);
+        Assert.Equal(["(a)", "(c)"], widgets.Where(x => x.ContainsKey(NameToken.T) && x.ContainsKey(NameToken.Ap)).Select(x => $"{x.Data["T"]}").Where(x => x != "(b)"));
     }
 
     [Fact]
-    public void ImportXfdf_ClearsAValueThatCannotBeDecoded()
+    public void ImportXfdf_SetsFieldsOfWhichADamagedFileHasSeveralVersions()
     {
-        var pdf = Form((page, add) => Text("a", add(new StreamToken(Dictionary(("Filter", Name("Unknown"))), [1, 2, 3])))(page, add));
+        IndirectReferenceToken? border = null, second = null;
+        var form = Form(
+            (page, add) => Text("a", entries: ("BS", border = add(Dictionary(("W", new NumericToken(2))))))(page, add),
+            (page, add) => second = (IndirectReferenceToken)Text("b")(page, add));
+
+        var result = Import(TestDocuments.WithSearch(form, border!.Data, second!.Data), Values("a", "x") + Values("b", "x"));
+
+        Assert.Equal(["a=x", "b=x"], Export(result));
+    }
+
+    [Fact]
+    public void ImportXfdf_SetsNoneOfTheFieldsWithAName_IfOneCannotBeReplaced()
+    {
+        CreateField WithWidget(string name) => (page, add) => add(Dictionary(
+            ("T", new StringToken("a")), ("FT", Name("Tx")), ("V", new StringToken("old")), ("Kids", new ArrayToken([add(Name(name))]))));
+        var pdf = TestDocuments.WithUnreadableObjects(Form(Text("a", new StringToken("old")), WithWidget("Unreadable")));
+
+        var result = Import(pdf, Values("a", "x"), out var skipped);
+
+        Assert.Equal("a", Assert.Single(skipped).Name);
+        Assert.Equal(["a=old"], Export(result));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ImportXfdf_KeepsAButtonWhoseStatesCannotBeRead(bool isNormalAppearance)
+    {
+        var pdf = TestDocuments.WithUnreadableObjects(Form((page, add) =>
+        {
+            IToken unreadable = add(Name("Unreadable"));
+            return Field("a", "Btn", ("V", Name("Ja")), ("AS", Name("Ja")), ("AP", isNormalAppearance ? Dictionary(("N", unreadable)) : unreadable))(page, add);
+        }));
+
+        // To clear the box, it would get a new appearance, with another name for the state in which it is on.
+        var result = Import(pdf, Values("a", "Off"), out var skipped);
+
+        Assert.Equal("a", Assert.Single(skipped).Name);
+        Assert.Equal(["a=Ja"], Export(result));
+    }
+
+    [Theory]
+    [InlineData("a text that cannot be decoded", "")]
+    [InlineData("a text without content", "")]
+    [InlineData("a selected option without content", "")]
+    [InlineData("a state without content", "Off")]
+    public void ImportXfdf_ClearsAValueThatCannotBeRead(string damage, string empty)
+    {
+        var pdf = TestDocuments.WithUnreadableObjects(Form((page, add) => (damage switch
+        {
+            "a text that cannot be decoded" => Text("a", add(new StreamToken(Dictionary(("Filter", Name("Unknown"))), [1, 2, 3]))),
+            "a text without content" => Text("a", add(Name("Unreadable"))),
+            "a selected option without content" =>
+                Choice("a", MultiSelect, new ArrayToken([new StringToken("1"), add(Name("Unreadable"))]), ("1", "One"), ("2", "Two")),
+            _ => Field("a", "Btn", ("V", add(Name("Unreadable")))),
+        })(page, add)));
         Assert.Empty(Export(pdf));
 
-        Assert.Equal(["a="], Export(Import(pdf, Values("a", string.Empty))));
+        Assert.Equal(["a=" + empty], Export(Import(pdf, Values("a", empty))));
     }
 
     [Fact]

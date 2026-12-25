@@ -153,10 +153,10 @@ internal sealed class FormFields
             nameof(name));
     }
 
-    /// <summary>The names or options that a message offers, but not more than 20, as a form can have very many.</summary>
+    /// <summary>The names or options that a message offers, but not more than 20 and only the start of long ones, as a form can have very many.</summary>
     public static string Join(IEnumerable<string> known)
     {
-        var first = known.Take(21).ToList();
+        var first = known.Take(21).Select(x => x.Length > 100 ? x.Substring(0, char.IsHighSurrogate(x[99]) ? 99 : 100) + "…" : x).ToList();
         return string.Join(", ", first.Take(20)) + (first.Count > 20 ? ", …" : string.Empty);
     }
 

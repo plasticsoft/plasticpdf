@@ -39,12 +39,14 @@ public sealed class PdfEditor
     private readonly StampRenderer stampRenderer;
     private readonly TextLayerRenderer textLayerRenderer;
     private readonly Lazy<PdfAIdentification?> pdfA;
-    // Knows the fields of the form and which of them this edit has drawn.
+    // The fields of the form that this edit has drawn.
+    private readonly HashSet<IndirectReference> drawnFields = [];
+    // Knows the fields of the form.
     private FormEditor? formEditor;
     private PendingSignature? signature;
     private bool hasNewSignatureField;
 
-    /// <summary>Starts editing a document. The document must stay open until <see cref="Build()"/> was called.</summary>
+    /// <summary>Starts editing a document. The document must stay open as long as the editor is used.</summary>
     /// <param name="document">A document opened with PdfPig.</param>
     /// <exception cref="NotSupportedException">PdfPig cannot write an incremental update for the document, for example because it is encrypted.</exception>
     public PdfEditor(PdfDocument document)
@@ -229,7 +231,10 @@ public sealed class PdfEditor
     /// <exception cref="InvalidOperationException">
     /// It is a text or choice field, and the document claims PDF/A, see <see cref="AllowPdfAViolations"/>.
     /// </exception>
-    /// <exception cref="NotSupportedException">It is a push button or a signature field.</exception>
+    /// <exception cref="NotSupportedException">
+    /// It is a push button or a signature field, or the document is damaged so that PdfPig cannot read or replace what this needs. The form
+    /// then stays as it was.
+    /// </exception>
     public void SetFieldValue(string name, string value) => Forms.SetValue(name, value);
 
     /// <summary>Checks or clears a check box.</summary>
@@ -238,6 +243,9 @@ public sealed class PdfEditor
     /// <exception cref="ArgumentException">
     /// There is no such field, or it is not a check box. Or it should be checked, but is a choice of several boxes with different
     /// states: name one of them with <see cref="SetFieldValue"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// The document is damaged so that PdfPig cannot read or replace what this needs. The form then stays as it was.
     /// </exception>
     public void SetCheckBox(string name, bool isChecked) => Forms.SetCheckBox(name, isChecked);
 
@@ -255,11 +263,12 @@ public sealed class PdfEditor
     /// <para>
     /// Not in the file are text and choice fields without a value, push buttons, signatures, passwords, paths of files that a viewer
     /// sends with the form, fields that their author has excluded from exports, values that cannot be read because the document is
-    /// damaged, and comments and other annotations.
+    /// damaged, and comments and other annotations. If a damaged document has several revisions, PdfPig may only find older versions of
+    /// some fields, and the file then has their older values.
     /// </para>
     /// </remarks>
     /// <exception cref="NotSupportedException">The document only has an XFA form.</exception>
-    public byte[] ExportXfdf() => Xfdf.Write(Forms.Export());
+    public byte[] ExportXfdf() => Xfdf.Write(CreateValueEditor().Export());
 
     /// <summary>
     /// Sets the fields of the form to the values of an XFDF file (ISO 19444-1), the XML format in which PDF software exchanges form
@@ -268,19 +277,26 @@ public sealed class PdfEditor
     /// <param name="xfdf">The content of the file.</param>
     /// <returns>
     /// The fields of the file whose value was not set, because the form does not have them, they do not take the value, or the document is
-    /// damaged. All others have the value of the file.
+    /// damaged. All others have the value of the file. A field that PdfPig does not find in the form is only returned if the file has a
+    /// value for it that is not empty.
     /// </returns>
     /// <remarks>
-    /// A field without a value in the file, or with the value that it has already, stays as it is. An empty value clears the field. Hidden
-    /// and read-only fields are set too, but passwords and paths of files are not. Rich text becomes plain text. Comments and other
-    /// annotations in the file are ignored, so a file that has nothing else changes nothing.
+    /// A field without a value in the file stays as it is. So does one that has the value already, except for buttons that show something
+    /// else, which are corrected. An empty value clears the field. Hidden and read-only fields are set too, but passwords and paths of
+    /// files are not. Rich text becomes plain text. Comments and other annotations in the file are ignored, so a file that has nothing else
+    /// changes nothing. If a damaged document has several revisions, PdfPig may only find older versions of some fields, and the import
+    /// goes on with these.
     /// </remarks>
     /// <exception cref="XmlException">The file is no XFDF file, or it is damaged. Nothing was changed.</exception>
     /// <exception cref="InvalidOperationException">
     /// The file has another value for a text or choice field, and the document claims PDF/A, see <see cref="AllowPdfAViolations"/>.
     /// Nothing was changed.
     /// </exception>
-    public IReadOnlyList<SkippedField> ImportXfdf(byte[] xfdf) => Forms.Import(Xfdf.Read(xfdf ?? throw new ArgumentNullException(nameof(xfdf))));
+    /// <exception cref="NotSupportedException">
+    /// The same, but PdfPig cannot read the metadata of the document, which may claim PDF/A. Nothing was changed.
+    /// </exception>
+    public IReadOnlyList<SkippedField> ImportXfdf(byte[] xfdf) =>
+        CreateValueEditor().Import(Xfdf.Read(xfdf ?? throw new ArgumentNullException(nameof(xfdf))));
 
     /// <summary>
     /// Makes the form part of the page content: the appearance of every visible field is drawn onto its page, and the
@@ -303,6 +319,9 @@ public sealed class PdfEditor
     /// <exception cref="InvalidOperationException">
     /// The edit is already signed or has a new signature field: both are form fields too, so flattening would remove them. Or a
     /// text or choice field has to be drawn, and the document claims PDF/A, see <see cref="AllowPdfAViolations"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// The document is damaged so that PdfPig cannot read or replace what this needs. Some of the pages may be flattened all the same.
     /// </exception>
     public void FlattenForm()
     {
@@ -354,7 +373,7 @@ public sealed class PdfEditor
     /// <see cref="PdfSignature.AppearanceText"/> keep PDF/A), see <see cref="AllowPdfAViolations"/>.
     /// </exception>
     /// <exception cref="NotSupportedException">
-    /// The document is damaged so that PdfPig cannot replace the page or the form, or this version of .NET does not support what the
+    /// The document is damaged so that PdfPig cannot read or replace what this needs, or this version of .NET does not support what the
     /// signature needs, see <see cref="PdfSignature"/>.
     /// </exception>
     public void Sign(PdfSignature signature)
@@ -427,7 +446,7 @@ public sealed class PdfEditor
     /// </remarks>
     /// <exception cref="ArgumentException">The name is empty or has a period, or the document has no such page.</exception>
     /// <exception cref="InvalidOperationException">The document already has a field with this name.</exception>
-    /// <exception cref="NotSupportedException">The document is damaged so that PdfPig cannot replace the page or the form.</exception>
+    /// <exception cref="NotSupportedException">The document is damaged so that PdfPig cannot read or replace what this needs.</exception>
     public void AddSignatureField(string name, int pageNumber, PdfRectangle area)
     {
         if (name is null)
@@ -560,7 +579,11 @@ public sealed class PdfEditor
     /// <summary>The PDF/A level changes have to keep; <c>null</c> if the document claims none or may be violated.</summary>
     private PdfAIdentification? RequiredPdfA => AllowPdfAViolations ? null : pdfA.Value;
 
-    private FormEditor Forms => formEditor ??= new FormEditor(objects, pageEditor, stampRenderer, RequirePdfAConformance);
+    private FormEditor Forms => formEditor ??= new FormEditor(objects, pageEditor, stampRenderer, RequirePdfAConformance, drawnFields);
+
+    /// <summary>Exchanges the values of all fields that PdfPig can read, also if other parts of the document are damaged.</summary>
+    private FormEditor CreateValueEditor() =>
+        new(objects.IgnoringDamage(), pageEditor, stampRenderer, RequirePdfAConformance, drawnFields);
 
     /// <summary>
     /// Refuses a change that writes text with a font that is not embedded, if the document claims PDF/A and

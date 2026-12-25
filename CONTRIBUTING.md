@@ -43,5 +43,7 @@ dotnet test --solution PlasticPdf.slnx
 - Tests run on net8.0 and net10.0. The netstandard2.0 build is only exercised by the net48 tests, which are added
   when building on Windows: run the tests on Windows before relying on .NET Framework behavior. Test code must
   compile for net48 too (no range syntax, no APIs newer than .NET Framework).
+- netstandard2.0 has APIs that .NET Framework 4.6.2 lacks, for example `Enumerable.Append`. No build and no test
+  notices this, as the tests run on 4.8.1, so look up in the documentation of an API which versions have it.
 - Tests create their input with PdfPig's `PdfDocumentBuilder` and check results by opening them with PdfPig.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).

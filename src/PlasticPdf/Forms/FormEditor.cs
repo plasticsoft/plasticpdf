@@ -25,8 +25,7 @@ internal sealed partial class FormEditor
     private readonly FieldAppearance appearance;
     private readonly Action<string> requirePdfAConformance;
 
-    /// <summary>The fields that this edit has drawn.</summary>
-    private readonly HashSet<IndirectReference> drawnFields = [];
+    private readonly HashSet<IndirectReference> drawnFields;
 
     private FormFields fields;
 
@@ -34,11 +33,14 @@ internal sealed partial class FormEditor
     /// <param name="pages">The pages of the document.</param>
     /// <param name="renderer">Provides the standard fonts.</param>
     /// <param name="requirePdfAConformance">Refuses text appearances for PDF/A documents, see <see cref="PdfEditor.AllowPdfAViolations"/>.</param>
-    public FormEditor(ObjectAccess objects, PageEditor pages, StampRenderer renderer, Action<string> requirePdfAConformance)
+    /// <param name="drawnFields">The fields that this edit has drawn. Gets those that this editor draws.</param>
+    public FormEditor(
+        ObjectAccess objects, PageEditor pages, StampRenderer renderer, Action<string> requirePdfAConformance, HashSet<IndirectReference> drawnFields)
     {
         this.objects = objects;
         this.pages = pages;
         this.requirePdfAConformance = requirePdfAConformance;
+        this.drawnFields = drawnFields;
         fields = new FormFields(objects, pages);
         appearance = new FieldAppearance(objects, renderer);
     }
@@ -289,12 +291,14 @@ internal sealed partial class FormEditor
             return;
         }
 
-        var dictionary = page.Dictionary;
-        page.Update(kept.Count == 0 ? dictionary.Without(NameToken.Annots) : dictionary.With(NameToken.Annots, new ArrayToken(kept)));
+        // First the content: a page whose content cannot be read keeps its widgets.
         if (content.Length > 0)
         {
             page.AddContent(Encoding.ASCII.GetBytes(content.ToString()), behindExistingContent: false);
         }
+
+        var dictionary = page.Dictionary;
+        page.Update(kept.Count == 0 ? dictionary.Without(NameToken.Annots) : dictionary.With(NameToken.Annots, new ArrayToken(kept)));
     }
 
     /// <summary>

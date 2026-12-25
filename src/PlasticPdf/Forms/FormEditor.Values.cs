@@ -1,3 +1,4 @@
+using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Tokens;
 
 namespace PlasticPdf.Forms;
@@ -95,7 +96,7 @@ internal sealed partial class FormEditor
                     : same.FirstOrDefault(x => !x.IsFillable || x.IsPrivate) is { } other ? DescribeRefusal(other)
                     : FindChanges(same, values, isImport: true, changes);
             }
-            catch (Exception)
+            catch (Exception e) when (e is not ObjectDisposedException)
             {
                 // PdfPig cannot decode an option, for example.
                 reason = DescribeDamage(name);
@@ -111,7 +112,7 @@ internal sealed partial class FormEditor
         return skipped;
     }
 
-    /// <summary>Applies all changes, or none if the document claims PDF/A and would have to show other text.</summary>
+    /// <summary>Applies all changes, or none if one fails or the document claims PDF/A and would have to show other text.</summary>
     private void Apply(List<Change> changes)
     {
         if (changes.FirstOrDefault(x => x.Field.FieldType != "Btn") is { } text)
@@ -119,7 +120,15 @@ internal sealed partial class FormEditor
             requirePdfAConformance($"The value of the form field '{text.Field.Name}'");
         }
 
-        if (changes.Count > 0)
+        if (changes.Count == 0)
+        {
+            return;
+        }
+
+        var form = fields.ReadForm();
+        var before = changes.SelectMany(x => References(x.Field)).Distinct().Select(x => (Reference: x, Dictionary: Dictionary(x))).ToList();
+        var undrawn = before.Select(x => x.Reference).Where(x => !drawnFields.Contains(x)).ToList();
+        try
         {
             RemoveXfa();
             foreach (var change in changes)
@@ -128,7 +137,22 @@ internal sealed partial class FormEditor
                 change.Apply();
             }
         }
+        catch (Exception)
+        {
+            // The document is damaged. No field must stay without its value.
+            before.Where(x => objects.CanReplace(x.Reference)).ToList().ForEach(x => Replace(x.Reference, x.Dictionary));
+            drawnFields.ExceptWith(undrawn);
+            if (form?.ContainsKey(XfaKey) == true)
+            {
+                fields.ReplaceForm(form);
+            }
+
+            throw;
+        }
     }
+
+    /// <summary>The objects of the widgets and the field.</summary>
+    private static IEnumerable<IndirectReference> References(FormField field) => field.Widgets.Select(x => x.Reference).Concat([field.Reference]);
 
     /// <summary>Finds out how to give the fields with a name their values, without changing anything yet.</summary>
     /// <param name="same">The fields.</param>
@@ -151,7 +175,7 @@ internal sealed partial class FormEditor
             return $"The fields named '{name}' have different types.";
         }
 
-        if (isImport && !same.SelectMany(x => x.Widgets.Select(y => y.Reference).Append(x.Reference)).All(objects.CanReplace))
+        if (isImport && !same.All(CanChange))
         {
             return DescribeDamage(name);
         }
@@ -184,7 +208,7 @@ internal sealed partial class FormEditor
                     break;
 
                 case "Btn" when state is null:
-                    var known = FormFields.Join(buttons.Select(x => isImport ? x.ExportValue : x.State).Append(Off.Data).Distinct());
+                    var known = FormFields.Join(buttons.Select(x => isImport ? x.ExportValue : x.State).Concat([Off.Data]).Distinct());
                     return field.IsRadio
                         ? $"'{value}' is not a button of the field '{name}'. Buttons: {known}."
                         : $"'{value}' is not a state of the check box '{name}'. States: {known}.";
@@ -203,6 +227,20 @@ internal sealed partial class FormEditor
         return null;
     }
 
+    /// <summary>Whether the update can change a field and all its widgets. One that PdfPig cannot read would go on showing the old value.</summary>
+    private bool CanChange(FormField field) =>
+        References(field).All(objects.CanReplace)
+        && !IsDamaged(Field(field), NameToken.Kids)
+        && (field.FieldType != "Btn" || !field.Widgets.Any(x => HasDamagedStates(Widget(x))));
+
+    private bool HasDamagedStates(DictionaryToken button) =>
+        IsDamaged(button, NameToken.Ap) || (objects.Get<DictionaryToken>(button, NameToken.Ap) is { } appearances && IsDamaged(appearances, NameToken.N));
+
+    /// <summary>Whether PdfPig cannot read an entry, or one of several values or widgets that it has.</summary>
+    private bool IsDamaged(DictionaryToken dictionary, NameToken key) =>
+        dictionary.TryGet(key, out var value)
+        && (objects.IsDamaged(value) || (objects.Resolve<ArrayToken>(value)?.Data ?? []).Any(objects.IsDamaged));
+
     /// <summary>What a file has for a field that is empty: no option, no text, or no button.</summary>
     private static string NoValue(FormField? field) => field is { FieldType: "Btn" } ? Off.Data : string.Empty;
 
@@ -217,9 +255,9 @@ internal sealed partial class FormEditor
     {
         try
         {
-            return ReadValues(field);
+            return IsDamaged(Field(field), NameToken.V) ? null : ReadValues(field);
         }
-        catch (Exception)
+        catch (Exception e) when (e is not ObjectDisposedException)
         {
             // PdfPig cannot decode the stream of the value, for example.
             return null;
@@ -395,7 +433,7 @@ internal sealed partial class FormEditor
     /// </summary>
     private void RemoveValue(FormField field)
     {
-        foreach (var reference in field.Widgets.Select(x => x.Reference).Append(field.Reference))
+        foreach (var reference in References(field))
         {
             Replace(reference, Dictionary(reference).Without(NameToken.V).Without(SelectedIndicesKey).Without(RichTextKey));
         }
