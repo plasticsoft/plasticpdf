@@ -22,7 +22,9 @@ internal sealed class ObjectAccess(PdfDocument document, PdfIncrementalUpdateBui
     public IToken Get(IndirectReference reference) =>
         builder.TryGetObject(reference, out var token) ? token : Document.Structure.GetObject(reference).Data;
 
-    /// <summary>Follows indirect references; returns <c>null</c> for null or missing objects, and for references that go round in circles.</summary>
+    /// <summary>
+    /// Follows indirect references; returns <c>null</c> for null, missing or damaged objects, and for references that go round in circles.
+    /// </summary>
     public IToken? Resolve(IToken? token)
     {
         for (var depth = 0; token is IndirectReferenceToken reference; depth++)
@@ -36,8 +38,9 @@ internal sealed class ObjectAccess(PdfDocument document, PdfIncrementalUpdateBui
             {
                 token = Get(reference.Data);
             }
-            catch (InvalidOperationException)
+            catch (Exception)
             {
+                // PdfPig throws exceptions of many types for objects that are missing or damaged.
                 return null;
             }
         }
@@ -51,16 +54,15 @@ internal sealed class ObjectAccess(PdfDocument document, PdfIncrementalUpdateBui
     public T? Get<T>(DictionaryToken dictionary, NameToken key)
         where T : class, IToken => dictionary.TryGet(key, out var value) ? Resolve<T>(value) : null;
 
-    /// <summary>The text of an entry, whether it is written as a literal or a hexadecimal string.</summary>
-    public string? GetText(DictionaryToken dictionary, NameToken key) =>
-        dictionary.TryGet(key, out var value)
-            ? Resolve(value) switch
-            {
-                StringToken text => text.Data,
-                HexToken hex => hex.Data,
-                _ => null,
-            }
-            : null;
+    public string? GetText(DictionaryToken dictionary, NameToken key) => dictionary.TryGet(key, out var value) ? ReadText(Resolve(value)) : null;
+
+    /// <summary>The text of a literal or hexadecimal string, or <c>null</c> for any other token.</summary>
+    public static string? ReadText(IToken? token) => token switch
+    {
+        StringToken text => text.Data,
+        HexToken hex => new StringToken(hex.Bytes.ToArray()).Data, // HexToken.Data does not know the encoding.
+        _ => null,
+    };
 
     /// <summary>The content of a stream without its compression.</summary>
     public ReadOnlyMemory<byte> Decode(StreamToken stream) => stream.Decode(Document.Structure.FilterProvider, Document.Structure.TokenScanner);
@@ -84,8 +86,27 @@ internal sealed class ObjectAccess(PdfDocument document, PdfIncrementalUpdateBui
             Math.Max(values[1], values[3]));
     }
 
-    /// <summary>Whether <see cref="Replace"/> accepts the object. In a damaged file, it does not accept all that can be read.</summary>
-    public bool CanReplace(IndirectReference reference) => builder.TryGetObject(reference, out _);
+    /// <summary>
+    /// Whether the update can have another version of the object. PdfPig can read more in damaged files than it can replace, and more
+    /// than it can write, such as <c>nan</c> for a number.
+    /// </summary>
+    public bool CanReplace(IndirectReference reference)
+    {
+        if (!builder.TryGetObject(reference, out var token))
+        {
+            return false;
+        }
+
+        try
+        {
+            TokenWriter.Instance.WriteToken(token, Stream.Null);
+            return true;
+        }
+        catch (PdfDocumentFormatException)
+        {
+            return false;
+        }
+    }
 
     public void Replace(IndirectReference reference, IToken token) => builder.ReplaceObject(reference, token);
 

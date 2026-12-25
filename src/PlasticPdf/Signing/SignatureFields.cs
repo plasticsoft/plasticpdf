@@ -55,8 +55,8 @@ internal sealed class SignatureFields(ObjectAccess objects, PageEditor pages, St
     }
 
     /// <summary>
-    /// Checks that the update can change the objects, and the form too. PdfPig also reads objects that the cross-reference table of
-    /// a damaged file does not list, but it cannot replace them.
+    /// Checks that the update can change the objects, and the form too. In a damaged file, PdfPig can read more objects than it can
+    /// replace, for example some that the cross-reference table does not list.
     /// </summary>
     /// <exception cref="NotSupportedException">One of them cannot be changed.</exception>
     public void RequireReplaceable(params IndirectReference[] references)
@@ -64,7 +64,7 @@ internal sealed class SignatureFields(ObjectAccess objects, PageEditor pages, St
         if (!form.CanReplaceForm || !references.All(objects.CanReplace))
         {
             throw new NotSupportedException(
-                "The document is damaged: its cross-reference table lacks an object that a signature field has to change, so PdfPig cannot replace it.");
+                "The document is damaged, so that PdfPig cannot replace an object that a signature field has to change.");
         }
     }
 

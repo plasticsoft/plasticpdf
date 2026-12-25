@@ -1,3 +1,4 @@
+using System.Xml;
 using PlasticPdf.Forms;
 using PlasticPdf.Internal;
 using PlasticPdf.Signing;
@@ -213,16 +214,16 @@ public sealed class PdfEditor
     /// </param>
     /// <param name="value">
     /// For a text field the text (<c>\n</c> starts a new line in a multiline field); for a list or combo box one of its
-    /// options, by export value or displayed text; for a radio button group the name of one of its buttons; for a
-    /// check box the name of its "on" state, or <c>Off</c>. If a check box is a choice of several boxes with different states,
-    /// only the box with this state is checked.
+    /// options, by export value or displayed text, or an empty text for none; for a radio button group the name of one of
+    /// its buttons, or <c>Off</c>; for a check box the name of its "on" state, or <c>Off</c>. If a check box is a choice of
+    /// several boxes with different states, only the box with this state is checked.
     /// </param>
     /// <remarks>
     /// Appearances are written with the standard font closest to the field's font; characters outside Windows-1252
     /// show as <c>?</c> there, and those of a symbol font as letters, while the field's value keeps them. As that font is not
     /// embedded, text and choice fields of PDF/A documents are refused, see <see cref="AllowPdfAViolations"/>. The scripts of a
     /// field do not run, so an amount that a viewer would show with its currency shows as it is given. The XFA part of a hybrid
-    /// form is removed, so that viewers do not show its old data.
+    /// form is removed, so that viewers do not show its old data. If several fields have the same name, all of them get the value.
     /// </remarks>
     /// <exception cref="ArgumentException">There is no such field, or the value is not one of its options.</exception>
     /// <exception cref="InvalidOperationException">
@@ -239,6 +240,47 @@ public sealed class PdfEditor
     /// states: name one of them with <see cref="SetFieldValue"/>.
     /// </exception>
     public void SetCheckBox(string name, bool isChecked) => Forms.SetCheckBox(name, isChecked);
+
+    /// <summary>
+    /// Writes the values of the form as an XFDF file (ISO 19444-1), the XML format in which PDF software exchanges form data.
+    /// <see cref="ImportXfdf"/> reads such files.
+    /// </summary>
+    /// <returns>The file, in UTF-8.</returns>
+    /// <remarks>
+    /// <para>
+    /// The file has the values that the fields have now, with those set in this edit. So export them before <see cref="FlattenForm"/>,
+    /// which removes the fields. List and combo boxes, check boxes and radio buttons have their export values, and <c>Off</c> stands for
+    /// no button. Rich text loses its formatting, and characters that XML does not allow are left out.
+    /// </para>
+    /// <para>
+    /// Not in the file are text and choice fields without a value, push buttons, signatures, passwords, paths of files that a viewer
+    /// sends with the form, fields that their author has excluded from exports, values that cannot be read because the document is
+    /// damaged, and comments and other annotations.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="NotSupportedException">The document only has an XFA form.</exception>
+    public byte[] ExportXfdf() => Xfdf.Write(Forms.Export());
+
+    /// <summary>
+    /// Sets the fields of the form to the values of an XFDF file (ISO 19444-1), the XML format in which PDF software exchanges form
+    /// data, and creates their appearances, as <see cref="SetFieldValue"/> does for a single field.
+    /// </summary>
+    /// <param name="xfdf">The content of the file.</param>
+    /// <returns>
+    /// The fields of the file whose value was not set, because the form does not have them, they do not take the value, or the document is
+    /// damaged. All others have the value of the file.
+    /// </returns>
+    /// <remarks>
+    /// A field without a value in the file, or with the value that it has already, stays as it is. An empty value clears the field. Hidden
+    /// and read-only fields are set too, but passwords and paths of files are not. Rich text becomes plain text. Comments and other
+    /// annotations in the file are ignored, so a file that has nothing else changes nothing.
+    /// </remarks>
+    /// <exception cref="XmlException">The file is no XFDF file, or it is damaged. Nothing was changed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The file has another value for a text or choice field, and the document claims PDF/A, see <see cref="AllowPdfAViolations"/>.
+    /// Nothing was changed.
+    /// </exception>
+    public IReadOnlyList<SkippedField> ImportXfdf(byte[] xfdf) => Forms.Import(Xfdf.Read(xfdf ?? throw new ArgumentNullException(nameof(xfdf))));
 
     /// <summary>
     /// Makes the form part of the page content: the appearance of every visible field is drawn onto its page, and the

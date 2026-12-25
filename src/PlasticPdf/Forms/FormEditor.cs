@@ -8,7 +8,7 @@ using UglyToad.PdfPig.Tokens;
 namespace PlasticPdf.Forms;
 
 /// <summary>Fills form fields and flattens the form, as part of the incremental update.</summary>
-internal sealed class FormEditor
+internal sealed partial class FormEditor
 {
     private const int HiddenFlag = 1 << 1;
     private const int NoViewFlag = 1 << 5;
@@ -16,7 +16,6 @@ internal sealed class FormEditor
     private static readonly NameToken SelectedIndicesKey = NameToken.Create("I");
     private static readonly NameToken AppearanceStateKey = NameToken.Create("AS");
     private static readonly NameToken BarcodeKey = NameToken.Create("PMD");
-    private static readonly NameToken XfaKey = NameToken.Create("XFA");
     private static readonly NameToken NeedAppearancesKey = NameToken.Create("NeedAppearances");
     private static readonly NameToken ResourcesKey = NameToken.Create("DR");
     private static readonly NameToken Off = NameToken.Create("Off");
@@ -46,52 +45,6 @@ internal sealed class FormEditor
 
     /// <summary>Reads the fields again, as this edit has added or signed one.</summary>
     public void Reload() => fields = new FormFields(objects, pages);
-
-    public void SetValue(string name, string value)
-    {
-        if (value is null)
-        {
-            throw new ArgumentNullException(nameof(value));
-        }
-
-        var field = fields.Get(name);
-        if (field.FieldType is "Tx" or "Ch")
-        {
-            requirePdfAConformance($"The value of the form field '{name}'");
-        }
-
-        switch (field.FieldType)
-        {
-            case "Tx":
-                SetText(field, value);
-                break;
-            case "Ch":
-                SetChoice(field, value);
-                break;
-            case "Btn" when field.IsRadio:
-                SetRadio(field, value);
-                break;
-            case "Btn" when field.IsCheckBox:
-                SetCheckBoxState(field, value);
-                break;
-            default:
-                throw new NotSupportedException($"The field '{name}' is a {Describe(field)}, whose value cannot be set.");
-        }
-
-        RemoveXfa();
-    }
-
-    public void SetCheckBox(string name, bool isChecked)
-    {
-        var field = fields.Get(name);
-        if (!field.IsCheckBox)
-        {
-            throw new ArgumentException($"The field '{name}' is a {Describe(field)}, not a check box.", nameof(name));
-        }
-
-        SetCheckBoxState(field, isChecked ? CheckedState(field) : Off.Data);
-        RemoveXfa();
-    }
 
     /// <summary>
     /// Draws the appearance of every visible widget into its page and removes the widgets and the form.
@@ -394,32 +347,6 @@ internal sealed class FormEditor
             .Multiply(TransformationMatrix.GetTranslationMatrix(targetLeft, targetBottom));
     }
 
-    private void SetText(FormField field, string value)
-    {
-        Replace(field.Reference, Field(field).With(NameToken.V, new StringToken(value)));
-        RefreshAppearance(field);
-    }
-
-    private void SetChoice(FormField field, string value)
-    {
-        var options = ReadOptions(field);
-        var index = options.FindIndex(x => x.Export == value || x.Display == value);
-        var isCombo = (field.Flags & FieldFlags.Combo) != 0;
-        if (index < 0 && !(isCombo && (field.Flags & FieldFlags.Edit) != 0))
-        {
-            throw new ArgumentException(
-                $"'{value}' is not an option of the field '{field.Name}'. Options: {string.Join(", ", options.Select(x => x.Export))}.",
-                nameof(value));
-        }
-
-        var dictionary = Field(field).With(NameToken.V, new StringToken(index >= 0 ? options[index].Export : value));
-        dictionary = index >= 0
-            ? dictionary.With(SelectedIndicesKey, new ArrayToken([new NumericToken(index)]))
-            : dictionary.Without(SelectedIndicesKey);
-        Replace(field.Reference, dictionary);
-        RefreshAppearance(field);
-    }
-
     /// <summary>Creates the appearances of a text or choice field from its current value.</summary>
     private void RefreshAppearance(FormField field)
     {
@@ -492,68 +419,6 @@ internal sealed class FormEditor
         return selected;
     }
 
-    private void SetRadio(FormField field, string value)
-    {
-        var states = field.Widgets.SelectMany(x => OnStates(Widget(x))).Distinct().ToList();
-        if (!states.Contains(value))
-        {
-            throw new ArgumentException($"'{value}' is not a button of the field '{field.Name}'. Buttons: {string.Join(", ", states)}.", nameof(value));
-        }
-
-        var state = NameToken.Create(value);
-        Replace(field.Reference, Field(field).With(NameToken.V, state));
-        foreach (var widget in field.Widgets)
-        {
-            var dictionary = Widget(widget);
-            Replace(widget.Reference, dictionary.With(AppearanceStateKey, OnStates(dictionary).Contains(value) ? state : Off));
-        }
-    }
-
-    /// <summary>The state in which all boxes of a check box are checked. Without one, they are a choice, of which viewers check one.</summary>
-    private string CheckedState(FormField field)
-    {
-        var states = field.Widgets.Select(x => OnStates(Widget(x))).Where(x => x.Count > 0).ToList();
-        return states.Count == 0
-            ? NameToken.Yes.Data
-            : states[0].FirstOrDefault(x => states.All(y => y.Contains(x)))
-                ?? throw new ArgumentException(
-                    $"The check box '{field.Name}' is a choice of several boxes. Check one of them with {nameof(PdfEditor)}.{nameof(PdfEditor.SetFieldValue)}: " +
-                    $"{string.Join(", ", states.SelectMany(x => x).Distinct())}.");
-    }
-
-    /// <summary>Checks the boxes of a check box that have the given state and clears the others, or all of them if it is <c>Off</c>.</summary>
-    private void SetCheckBoxState(FormField field, string value)
-    {
-        var states = field.Widgets.SelectMany(x => OnStates(Widget(x))).Distinct().DefaultIfEmpty(NameToken.Yes.Data).ToList();
-        if (value != Off.Data && !states.Contains(value))
-        {
-            throw new ArgumentException($"'{value}' is not a state of the check box '{field.Name}'. States: {string.Join(", ", states)}, Off.", nameof(value));
-        }
-
-        foreach (var widget in field.Widgets)
-        {
-            var dictionary = Widget(widget);
-            var own = OnStates(dictionary);
-            if (own.Count == 0)
-            {
-                // An appearance without states would look the same whether the box is checked or not.
-                own = [value == Off.Data ? states[0] : value];
-                dictionary = dictionary.Without(NameToken.Ap);
-            }
-
-            var on = NameToken.Create(own.Contains(value) ? value : own[0]);
-            if (ShownAppearance(dictionary, on) is null)
-            {
-                dictionary = WithCheckBoxAppearance(field, dictionary, on);
-                drawnFields.Add(field.Reference);
-            }
-
-            Replace(widget.Reference, dictionary.With(AppearanceStateKey, on.Data == value ? on : Off));
-        }
-
-        Replace(field.Reference, Field(field).With(NameToken.V, NameToken.Create(value)));
-    }
-
     /// <summary>Draws the widgets of a check box that have no appearance yet, in the state that the box has.</summary>
     private void DrawCheckBox(FormField field)
     {
@@ -582,18 +447,6 @@ internal sealed class FormEditor
             }),
         }));
 
-    /// <summary>
-    /// Removes the XFA form of a hybrid form: viewers that understand XFA would otherwise show its old data instead
-    /// of the values that were set.
-    /// </summary>
-    private void RemoveXfa()
-    {
-        if (fields.ReadForm() is { } form && form.ContainsKey(XfaKey))
-        {
-            fields.ReplaceForm(form.Without(XfaKey));
-        }
-    }
-
     private sealed record ChoiceOption(string Export, string Display);
 
     private List<ChoiceOption> ReadOptions(FormField field)
@@ -618,12 +471,10 @@ internal sealed class FormEditor
 
     private string ReadText(IToken? token) => token switch
     {
-        StringToken text => text.Data,
-        HexToken hex => new StringToken(hex.Bytes.ToArray()).Data, // HexToken.Data does not know the encoding.
         StreamToken stream => new StringToken(objects.Decode(stream).ToArray()).Data,
         NameToken name => name.Data,
         ArrayToken array => array.Data.Select(ReadText).FirstOrDefault() ?? string.Empty,
-        _ => string.Empty,
+        _ => ObjectAccess.ReadText(token) ?? string.Empty,
     };
 
     private List<string> OnStates(DictionaryToken widget) =>
@@ -665,7 +516,8 @@ internal sealed class FormEditor
     private DictionaryToken Widget(FieldWidget widget) => Dictionary(widget.Reference);
 
     private DictionaryToken Dictionary(IndirectReference reference) =>
-        objects.Get(reference) as DictionaryToken ?? throw new InvalidOperationException($"The form object {reference} is not a dictionary.");
+        objects.Resolve<DictionaryToken>(new IndirectReferenceToken(reference))
+            ?? throw new InvalidOperationException($"The form object {reference} is not a dictionary.");
 
     private void Replace(IndirectReference reference, DictionaryToken dictionary) => objects.Replace(reference, dictionary);
 
