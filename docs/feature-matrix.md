@@ -96,7 +96,6 @@ published as nightly `0.1.17-alpha-202612240023-292cc`).
 | Flatten forms | ✅ PlasticPdf | `PdfEditor.FlattenForm`: visible widget appearances into the page content, widgets and form removed; missing appearances, and outdated ones with `NeedAppearances`, are created from the values first. |
 | Flatten other annotations (comments, stamps, ink) | 🛠 PlasticPdf | Same mechanism as for widgets. |
 | Create new fields | 🛠 PlasticPdf (later) | |
-| Import and export form data and annotations as XFDF | 🛠 PlasticPdf | XML format, ISO 19444-1. PdfPig reads the fields and annotations, `PdfEditor.SetFieldValue` fills the fields. Importing annotations depends on adding them to existing documents, which is planned as well. |
 
 ## Security and signatures
 
