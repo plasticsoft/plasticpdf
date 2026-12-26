@@ -77,6 +77,37 @@ internal static class TestDocuments
         return latin1.GetBytes(latin1.GetString(input).Replace(offset.ToString("D10", CultureInfo.InvariantCulture) + " 00000 n", "0000000000 65535 f"));
     }
 
+    /// <summary>Damages a document: its objects that are the name <c>/Unreadable</c> lose their content, so that PdfPig cannot read them.</summary>
+    public static byte[] WithUnreadableObjects(byte[] input)
+    {
+        var latin1 = Encoding.GetEncoding("ISO-8859-1");
+        return latin1.GetBytes(latin1.GetString(input).Replace("/Unreadable", "           "));
+    }
+
+    /// <summary>Damages a document: an object has a wrong byte at its end. Most software ignores that, but PdfPig does not find the object.</summary>
+    public static byte[] WithWrongEnd(byte[] input, IndirectReference reference)
+    {
+        var latin1 = Encoding.GetEncoding("ISO-8859-1");
+        var text = latin1.GetString(input);
+        var end = text.IndexOf("endobj", text.IndexOf($"\n{reference.ObjectNumber} 0 obj", StringComparison.Ordinal), StringComparison.Ordinal);
+        return latin1.GetBytes(text.Remove(end, 6).Insert(end, "endobX"));
+    }
+
+    /// <summary>
+    /// Damages a document: an object is not where the cross-reference table says, so PdfPig searches the file for it. It then has the last
+    /// version of every object, which is a wrong one for another object.
+    /// </summary>
+    public static byte[] WithSearch(byte[] input, IndirectReference misplaced, IndirectReference other)
+    {
+        using var document = PdfDocument.Open(input);
+        string Entry(IndirectReference x) =>
+            document.Structure.CrossReferenceTable.ObjectOffsets[x].Value1.ToString("D10", CultureInfo.InvariantCulture) + " 00000 n";
+
+        var latin1 = Encoding.GetEncoding("ISO-8859-1");
+        return latin1.GetBytes(
+            latin1.GetString(input).Replace(Entry(misplaced), Entry(document.Structure.Trailer.Root)) + $"\n{other.ObjectNumber} 0 obj\n(unused)\nendobj\n");
+    }
+
     /// <summary>Gives the document XMP metadata, for example a PDF/A identification.</summary>
     public static byte[] WithXmpMetadata(byte[] input, string xml) => WithCatalogEntry(input, "Metadata", new StreamToken(
         new DictionaryToken(new Dictionary<NameToken, IToken>

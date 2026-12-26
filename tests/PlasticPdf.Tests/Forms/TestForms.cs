@@ -141,6 +141,16 @@ internal static class TestForms
         return builder.Build();
     }
 
+    /// <summary>
+    /// The megabytes that a call allocates, even if they are freed again. Unlike its time, they do not depend on what else the computer does.
+    /// </summary>
+    public static double MeasureMegabytes(Action action)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        action();
+        return (GC.GetAllocatedBytesForCurrentThread() - before) / 1e6;
+    }
+
     public static NameToken Name(string value) => NameToken.Create(value);
 
     public static ArrayToken Numbers(params double[] values) => new(values.Select(x => (IToken)new NumericToken(x)).ToArray());

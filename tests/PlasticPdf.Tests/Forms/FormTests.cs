@@ -173,6 +173,153 @@ public sealed class FormTests
         Assert.Contains(Hex("English") + " Tj", appearance);
     }
 
+    [Theory]
+    [InlineData("2", "2", 1, "3")] // Export values come before displayed texts.
+    [InlineData("3", "2", 1, "3")]
+    [InlineData("a\r\nb", "a\r\nb", 2, "4")]
+    public void SetFieldValue_FindsOptions(string value, string expected, int index, string shown)
+    {
+        var options = new ArrayToken([Texts("1", "2"), Texts("2", "3"), Texts("a\r\nb", "4")]);
+        var input = WithField(new StringToken("field"), "Ch", ("Ff", new NumericToken(1 << 17)), ("Opt", options));
+
+        using var document = PdfDocument.Open(Edit(input, e => e.SetFieldValue("field", value)));
+
+        var field = Field(document, "field").Dictionary;
+        Assert.Equal((expected, $"[ {index} ]"), (((StringToken)field.Data["V"]).Data, field.Data["I"].ToString()));
+        Assert.Contains(Hex(shown) + " Tj", Appearance(document, field));
+
+        static ArrayToken Texts(params string[] texts) => new(texts.Select(x => new StringToken(x)).ToArray());
+    }
+
+    [Fact]
+    public void SetFieldValue_ClearsChoicesAndRadioButtons()
+    {
+        var filled = Edit(TestForms.Create(), e =>
+        {
+            e.SetFieldValue("country", "France");
+            e.SetFieldValue("languages", "German");
+            e.SetFieldValue("color", "Blue");
+        });
+
+        using var document = PdfDocument.Open(Edit(filled, e =>
+        {
+            e.SetFieldValue("country", string.Empty);
+            e.SetFieldValue("languages", string.Empty);
+            e.SetFieldValue("color", "Off");
+        }));
+
+        foreach (var field in new[] { "country", "languages" }.Select(x => Field(document, x).Dictionary))
+        {
+            Assert.Equal((string.Empty, false), (((StringToken)field.Data["V"]).Data, field.ContainsKey(TestForms.Name("I"))));
+            Assert.DoesNotContain(Hex("France"), Appearance(document, field));
+            Assert.DoesNotContain("0.6 0.75 0.86 rg", Appearance(document, field));
+        }
+
+        Assert.Equal("Off", ((NameToken)Field(document, "color").Dictionary.Data["V"]).Data);
+        Assert.All(Widgets(document).Where(x => x.Data.ContainsKey("AS")), x => Assert.Equal("Off", ((NameToken)x.Data["AS"]).Data));
+    }
+
+    [Fact]
+    public void SetFieldValue_RemovesTheOldRichText()
+    {
+        // Viewers that support rich text would show it instead of the value.
+        var input = WithField(new StringToken("field"), "Tx", ("Ff", new NumericToken(1 << 25)), ("RV", new StringToken("<body><p>Old</p></body>")));
+
+        using var document = PdfDocument.Open(Edit(input, e => e.SetFieldValue("field", "New")));
+
+        Assert.False(Field(document, "field").Dictionary.ContainsKey(TestForms.Name("RV")));
+    }
+
+    [Fact]
+    public void SetFieldValue_FindsNamesInHexadecimalStrings()
+    {
+        // 85 is an en dash in PDFDocEncoding.
+        var input = WithField(new HexToken("4120852042".AsSpan()), "Tx");
+
+        using var document = PdfDocument.Open(Edit(input, e => e.SetFieldValue("A \u2013 B", "Found")));
+
+        Assert.True(document.TryGetForm(out var form));
+        Assert.Equal("Found", ((StringToken)Assert.Single(form.Fields).Dictionary.Data["V"]).Data);
+    }
+
+    [Theory]
+    [InlineData("Yes", "Yes", "/Yes /Yes")]
+    [InlineData("Yes", "On", null)] // Boxes to choose from, although they are several fields.
+    public void AllFieldsWithTheSameName_GetTheValue(string firstState, string secondState, string? expected)
+    {
+        var input = TestForms.WithFields(TestDocuments.WithPages(1), (page, add) =>
+        {
+            IToken mark = add(new StreamToken(TestForms.Dictionary(("BBox", TestForms.Numbers(0, 0, 15, 15))), Encoding.ASCII.GetBytes("0 0 9 9 re f")));
+            IToken Text() => add(TestForms.Dictionary(
+                ("Type", TestForms.Name("Annot")), ("Subtype", TestForms.Name("Widget")), ("FT", TestForms.Name("Tx")), ("T", new StringToken("text")),
+                ("Rect", TestForms.Numbers(100, 600, 200, 620)), ("P", page)));
+            IToken Box(string state) => add(CheckBox(page, ("AP", TestForms.Dictionary(("N", TestForms.Dictionary((state, mark)))))));
+            return [Text(), Text(), Box(firstState), Box(secondState)];
+        });
+
+        using var document = PdfDocument.Open(Edit(input, e =>
+        {
+            e.SetFieldValue("text", "Same");
+            if (expected is null)
+            {
+                Assert.Throws<ArgumentException>(() => e.SetCheckBox("box", true));
+                e.SetFieldValue("box", secondState);
+            }
+            else
+            {
+                e.SetCheckBox("box", true);
+            }
+        }));
+
+        Assert.True(document.TryGetForm(out var form));
+        Assert.Equal(["(Same)", "(Same)", $"/{secondState}", $"/{secondState}"], form.Fields.Select(x => x.Dictionary.Data["V"].ToString()));
+        Assert.Equal(expected ?? $"/Off /{secondState}", string.Join(" ", form.Fields.Skip(2).Select(x => x.Dictionary.Data["AS"])));
+        Assert.All(form.Fields.Take(2), x => Assert.Contains(Hex("Same") + " Tj", Appearance(document, x.Dictionary)));
+    }
+
+    [Fact]
+    public void FieldsWithTheSameName_StayAsTheyAre_IfOneIsOfAnotherKind()
+    {
+        var input = TestForms.WithFields(TestDocuments.WithPages(1), (page, add) =>
+        {
+            IToken Field(string name, string type, int flags = 0) => add(TestForms.Dictionary(
+                ("FT", TestForms.Name(type)), ("T", new StringToken(name)), ("Ff", new NumericToken(flags)), ("Rect", TestForms.Numbers(100, 500, 200, 520)), ("P", page)));
+            return [Field("text", "Tx"), Field("text", "Btn", 1 << 16), Field("box", "Btn"), Field("box", "Tx")];
+        });
+
+        var result = Edit(input, e =>
+        {
+            Assert.Throws<NotSupportedException>(() => e.SetFieldValue("text", "x"));
+            Assert.Throws<ArgumentException>(() => e.SetCheckBox("box", true));
+        });
+
+        Assert.DoesNotContain(" obj", Encoding.ASCII.GetString(result, input.Length, result.Length - input.Length));
+    }
+
+    [Fact]
+    public void SetFieldValue_DoesNotCheckTheLengthOfText()
+    {
+        var input = WithField(new StringToken("field"), "Tx", ("MaxLen", new NumericToken(2)));
+
+        using var document = PdfDocument.Open(Edit(input, e => e.SetFieldValue("field", "Longer")));
+
+        Assert.Equal("Longer", ((StringToken)Field(document, "field").Dictionary.Data["V"]).Data);
+    }
+
+    [Fact]
+    public void SetFieldValue_Radio_TakesTheNamesOfButtonsButNotTheirExportValues()
+    {
+        IToken appearance = TestForms.Dictionary(("N", TestForms.Dictionary(("0", NullToken.Instance))));
+        var input = WithField(
+            new StringToken("field"), "Btn", ("Ff", new NumericToken(1 << 15)), ("Opt", new ArrayToken([new StringToken("Visa")])), ("AP", appearance));
+
+        Edit(input, e =>
+        {
+            e.SetFieldValue("field", "0");
+            Assert.Contains("Buttons: 0, Off.", Assert.Throws<ArgumentException>(() => e.SetFieldValue("field", "Visa")).Message);
+        });
+    }
+
     [Fact]
     public void SetFieldValue_RejectsValuesThatAreNoOption()
     {
@@ -192,6 +339,18 @@ public sealed class FormTests
 
         var exception = Assert.Throws<ArgumentException>(() => editor.SetFieldValue("street", "x"));
         Assert.Contains("address.street", exception.Message);
+    }
+
+    [Fact]
+    public void Messages_NameAtMost20FieldsOrStates()
+    {
+        var names = Enumerable.Range(10, 21).Select(x => $"{x}").ToArray();
+        var fields = TestForms.WithFields(TestDocuments.WithPages(1), (_, add) =>
+            [.. names.Select(x => add(TestForms.Dictionary(("FT", TestForms.Name("Tx")), ("T", new StringToken(x)))))]);
+
+        var known = $": {string.Join(", ", names.Take(20))}, ….";
+        Edit(fields, e => Assert.Contains(known, Assert.Throws<ArgumentException>(() => e.SetFieldValue("x", "y")).Message));
+        Edit(Boxes(names), e => Assert.Contains(known, Assert.Throws<ArgumentException>(() => e.SetCheckBox("status", true)).Message));
     }
 
     [Theory]
@@ -379,6 +538,19 @@ public sealed class FormTests
         Assert.Equal((expected.Split(' ')[0], expected), ReadBoxes(pdf));
     }
 
+    [Fact]
+    public void SetCheckBox_ClearsManyBoxesWithLittleMemory()
+    {
+        using var document = PdfDocument.Open(Boxes([.. Enumerable.Repeat(string.Empty, 1000)]));
+        var editor = new PdfEditor(document);
+
+        var megabytes = TestForms.MeasureMegabytes(() => editor.SetCheckBox("status", false));
+
+        // It takes 20 MB, but 200 on .NET Framework, which needs more to compress the appearances. Reading all boxes for each one takes 340.
+        Assert.InRange(megabytes, 0, 250);
+        Assert.Equal(("Off", string.Join(" ", Enumerable.Repeat("Off", 1000))), ReadBoxes(editor.Build()));
+    }
+
     /// <summary>A form with a single field that has several check boxes, given by the names of their "on" states.</summary>
     private static byte[] Boxes(params string[] states) => TestForms.WithFields(TestDocuments.WithPages(1), (page, add) =>
     {
@@ -533,6 +705,16 @@ public sealed class FormTests
         using var document = PdfDocument.Open(result);
         Assert.Contains("Jane", document.GetPage(1, Token).Text);
     }
+
+    private static byte[] WithField(IToken name, string type, params (string Key, IToken Value)[] entries) =>
+        TestForms.WithFields(TestDocuments.WithPages(1), (page, add) =>
+        [
+            add(TestForms.Dictionary(
+            [
+                ("Type", TestForms.Name("Annot")), ("Subtype", TestForms.Name("Widget")), ("FT", TestForms.Name(type)), ("T", name),
+                ("Rect", TestForms.Numbers(100, 500, 200, 520)), ("P", page), .. entries,
+            ])),
+        ]);
 
     private static DictionaryToken CheckBox(IToken page, params (string Key, IToken Value)[] entries) => TestForms.Dictionary(
     [

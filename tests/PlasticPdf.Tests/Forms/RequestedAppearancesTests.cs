@@ -293,6 +293,12 @@ public sealed class RequestedAppearancesTests
                 x.Sign(new PdfSignature(TestCertificates.Signer));
                 x.SetCheckBox("box", true);
             }),
+            await EditAsync(input, x =>
+            {
+                Assert.Empty(x.ImportXfdf(Encoding.UTF8.GetBytes(
+                    "<xfdf xmlns=\"http://ns.adobe.com/xfdf/\"><fields><field name=\"box\"><value>Yes</value></field></fields></xfdf>")));
+                x.Sign(new PdfSignature(TestCertificates.Signer));
+            }),
         ];
 
         foreach (var signed in results)
@@ -773,6 +779,8 @@ public sealed class RequestedAppearancesTests
     [Theory]
     [InlineData("a value that refers to itself", false)]
     [InlineData("a value that cannot be read", true)]
+    [InlineData("a value without content", true)]
+    [InlineData("options without content", true)]
     [InlineData("metadata that cannot be read", true)]
     public async Task Signing_IsNotPreventedByADamagedForm(string damage, bool leavesForm)
     {
@@ -787,6 +795,8 @@ public sealed class RequestedAppearancesTests
                 {
                     "a value that refers to itself" => [("V", add(next))],
                     "a value that cannot be read" => [("V", add(unreadable))],
+                    "a value without content" => [("V", add(Name("Unreadable")))],
+                    "options without content" => [("FT", Name("Ch")), ("Ff", new NumericToken(1 << 17)), ("Opt", add(Name("Unreadable")))],
                     _ => [],
                 }),
             ];
@@ -796,7 +806,7 @@ public sealed class RequestedAppearancesTests
             input = TestDocuments.WithCatalogEntry(input, "Metadata", unreadable);
         }
 
-        var signed = await SignAsync(input);
+        var signed = await SignAsync(TestDocuments.WithUnreadableObjects(input));
 
         Assert.Single(ReadSignatures(signed)).Cms.CheckSignature(verifySignatureOnly: true);
         using var document = PdfDocument.Open(signed);

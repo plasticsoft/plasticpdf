@@ -8,18 +8,21 @@ namespace PlasticPdf.Forms;
 internal sealed record FieldWidget(IndirectReference Reference, int? PageNumber);
 
 /// <summary>A terminal field of the form, with what it inherits from its ancestors.</summary>
-/// <param name="Name">The fully qualified name, with the partial names joined by dots.</param>
+/// <param name="PartialNames">The names of its ancestors and its own.</param>
 /// <param name="Reference">The field dictionary.</param>
 /// <param name="FieldType"><c>Tx</c>, <c>Btn</c>, <c>Ch</c> or <c>Sig</c>.</param>
 /// <param name="Flags">The field flags.</param>
 /// <param name="DefaultAppearance">The default appearance string, from the field or the form.</param>
 /// <param name="Alignment">The alignment of text, from the field or the form: 0 left, 1 centered, 2 right.</param>
 /// <param name="MaxLength">The largest number of characters of a text field, or 0.</param>
-/// <param name="Options">The options of a choice field. ISO 32000-2 does not let fields inherit them, but viewers do.</param>
+/// <param name="Options">
+/// The options of a choice field, or the export values of check boxes and radio buttons. ISO 32000-2 lets only buttons inherit them, but
+/// viewers let choice fields do so too.
+/// </param>
 /// <param name="Value">The value in the document, from the field or an ancestor; a signature field with one is signed.</param>
 /// <param name="Widgets">The annotations that show the field.</param>
 internal sealed record FormField(
-    string Name,
+    IReadOnlyList<string> PartialNames,
     IndirectReference Reference,
     string? FieldType,
     int Flags,
@@ -30,17 +33,30 @@ internal sealed record FormField(
     IToken? Value,
     IReadOnlyList<FieldWidget> Widgets)
 {
+    /// <summary>The fully qualified name, with the partial names joined by dots.</summary>
+    public string Name { get; } = string.Join(".", PartialNames);
+
     public bool IsCheckBox => FieldType == "Btn" && (Flags & (FieldFlags.Radio | FieldFlags.PushButton)) == 0;
 
     public bool IsRadio => FieldType == "Btn" && (Flags & FieldFlags.Radio) != 0;
 
     public bool IsPushButton => FieldType == "Btn" && (Flags & FieldFlags.PushButton) != 0;
+
+    /// <summary>Whether the field takes a value: a push button does not, and that of a signature field is the signature.</summary>
+    public bool IsFillable => FieldType is "Tx" or "Ch" || IsCheckBox || IsRadio;
+
+    /// <summary>Whether the value stays out of other files: it is a password, or the path of a file that viewers send with the form.</summary>
+    public bool IsPrivate => FieldType == "Tx" && (Flags & (FieldFlags.Password | FieldFlags.FileSelect)) != 0;
+
+    /// <summary>Whether several options can be selected.</summary>
+    public bool IsMultiSelect => FieldType == "Ch" && (Flags & (FieldFlags.Combo | FieldFlags.MultiSelect)) == FieldFlags.MultiSelect;
 }
 
 /// <summary>Field flags (ISO 32000-2, 12.7.4).</summary>
 internal static class FieldFlags
 {
     public const int ReadOnly = 1 << 0;
+    public const int NoExport = 1 << 2;
     public const int Multiline = 1 << 12;
     public const int Password = 1 << 13;
     public const int Radio = 1 << 15;
@@ -107,7 +123,7 @@ internal sealed class FormFields
         }
     }
 
-    /// <summary>All fields of the form. In damaged documents, several may have the same name.</summary>
+    /// <summary>All fields of the form. Several may have the same name, see <see cref="Get"/>.</summary>
     public IReadOnlyList<FormField> All => (fields ??= Load()).Listed;
 
     /// <summary>
@@ -115,24 +131,33 @@ internal sealed class FormFields
     /// </summary>
     public IReadOnlyList<FormField> Unlisted => (fields ??= Load()).Unlisted;
 
-    public FormField Get(string name)
+    /// <summary>
+    /// The fields with a name. Mostly it is one, but some software writes a field that several pages show as several fields. They then
+    /// have the same value (ISO 32000-2, 12.7.4.2).
+    /// </summary>
+    public IReadOnlyList<FormField> Get(string name)
     {
         if (name is null)
         {
             throw new ArgumentNullException(nameof(name));
         }
 
-        if (All.LastOrDefault(x => x.Name == name) is { } field)
+        if (All.Where(x => x.Name == name).ToList() is { Count: > 0 } found)
         {
-            return field;
+            return found;
         }
 
         var known = All.Select(x => x.Name).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
         throw new ArgumentException(
-            known.Count == 0
-                ? "The document has no form fields."
-                : $"The document has no field named '{name}'. Fields: {string.Join(", ", known.Take(20))}{(known.Count > 20 ? ", …" : string.Empty)}.",
+            known.Count == 0 ? "The document has no form fields." : $"The document has no field named '{name}'. Fields: {Join(known)}.",
             nameof(name));
+    }
+
+    /// <summary>The names or options that a message offers, but not more than 20 and only the start of long ones, as a form can have very many.</summary>
+    public static string Join(IEnumerable<string> known)
+    {
+        var first = known.Take(21).Select(x => x.Length > 100 ? x.Substring(0, char.IsHighSurrogate(x[99]) ? 99 : 100) + "…" : x).ToList();
+        return string.Join(", ", first.Take(20)) + (first.Count > 20 ? ", …" : string.Empty);
     }
 
     private IndirectReference CatalogReference => objects.Document.Structure.Trailer.Root;
@@ -165,7 +190,7 @@ internal sealed class FormFields
         {
             if (root is IndirectReferenceToken reference)
             {
-                Walk(listed, reference.Data, null, defaults, widgetPages, visited, 1);
+                Walk(listed, reference.Data, [], defaults, widgetPages, visited, 1);
             }
         }
 
@@ -174,7 +199,7 @@ internal sealed class FormFields
             if (objects.Resolve<DictionaryToken>(new IndirectReferenceToken(annotation)) is { } widget
                 && objects.Get<NameToken>(widget, NameToken.Subtype)?.Data == NameToken.Widget.Data)
             {
-                Walk(unlisted, FindRoot(annotation, widget), null, defaults, widgetPages, visited, 1);
+                Walk(unlisted, FindRoot(annotation, widget), [], defaults, widgetPages, visited, 1);
             }
         }
 
@@ -202,7 +227,7 @@ internal sealed class FormFields
     private void Walk(
         List<FormField> found,
         IndirectReference reference,
-        string? parentName,
+        IReadOnlyList<string> parentNames,
         Inherited inherited,
         Dictionary<IndirectReference, int> widgetPages,
         HashSet<IndirectReference> visited,
@@ -213,8 +238,7 @@ internal sealed class FormFields
             return;
         }
 
-        var partial = objects.GetText(dictionary, NameToken.T);
-        var name = partial is null ? parentName : parentName is null ? partial : parentName + "." + partial;
+        var partialNames = objects.GetText(dictionary, NameToken.T) is { } name ? [.. parentNames, name] : parentNames;
         var own = new Inherited(
             objects.Get<NameToken>(dictionary, FieldTypeKey)?.Data ?? inherited.FieldType,
             objects.Get<NumericToken>(dictionary, FlagsKey)?.Int ?? inherited.Flags,
@@ -234,13 +258,13 @@ internal sealed class FormFields
         {
             foreach (var child in childFields)
             {
-                Walk(found, child.Data, name, own, widgetPages, visited, depth + 1);
+                Walk(found, child.Data, partialNames, own, widgetPages, visited, depth + 1);
             }
 
             return;
         }
 
-        if (name is null)
+        if (partialNames.Count == 0)
         {
             return;
         }
@@ -250,7 +274,7 @@ internal sealed class FormFields
             ? kids.Select(x => Widget(x.Data, widgetPages)).ToList()
             : [Widget(reference, widgetPages)];
 
-        found.Add(new FormField(name, reference, own.FieldType, own.Flags, own.DefaultAppearance, own.Alignment, own.MaxLength, own.Options, own.Value, widgets));
+        found.Add(new FormField(partialNames, reference, own.FieldType, own.Flags, own.DefaultAppearance, own.Alignment, own.MaxLength, own.Options, own.Value, widgets));
     }
 
     private FieldWidget Widget(IndirectReference reference, Dictionary<IndirectReference, int> widgetPages)

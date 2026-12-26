@@ -76,6 +76,24 @@ File.WriteAllBytes("application-filled.pdf", editor.Build());
 Every set value gets an appearance, so all viewers show it, written with the standard font closest to the field's
 font. Characters outside Windows-1252 show as `?`, and scripts that format a value, for example as an amount, do not run.
 
+The values can also come from an XFDF file, the XML format in which PDF software exchanges form data, or be saved as one:
+
+```csharp
+using var document = PdfDocument.Open("application.pdf");
+var editor = new PdfEditor(document);
+
+foreach (var field in editor.ImportXfdf(File.ReadAllBytes("application.xfdf")))
+{
+    Console.WriteLine(field.Reason);                   // 'Spain' is not an option of the field 'country'. Options: DE, FR.
+}
+
+File.WriteAllBytes("application-filled.xfdf", editor.ExportXfdf());   // before FlattenForm, which removes the fields
+File.WriteAllBytes("application-filled.pdf", editor.Build());
+```
+
+The import sets all fields that it can and returns the others. A field without a value in the file keeps its own, and an
+empty value clears it. Such a file can also set hidden and read-only fields. Comments in it are ignored.
+
 ### Signing
 
 ```csharp
