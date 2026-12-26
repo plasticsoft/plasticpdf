@@ -76,6 +76,7 @@ published as nightly `0.1.17-alpha-202612240023-292cc`).
 | Text of scans and images (OCR) | **PdfPig ecosystem** | Render pages with PdfPig.Rendering.Skia, recognize the text with [RapidOcrNet](https://github.com/BobLd/RapidOcrNet) (.NET 8 and later). |
 | Searchable PDFs from scans | ✅ PlasticPdf.Ocr | `PdfEditor.AddOcrTextLayer` adds what RapidOcrNet recognizes as invisible text: on pages without text, or on given pages where they have none. Scans that are turned or tilted; RapidOcrNet's models for Latin script or others. |
 | Invisible text layer from the results of any OCR engine | ✅ PlasticPdf | `PdfEditor.AddTextLayer` takes words with their areas, in any script; no font is embedded. PDFium and MuPDF do not find emoji (⬆ item 3a). |
+| Invisible text layer from hOCR files (written by Tesseract, for example) | 🛠 PlasticPdf | Reads the words and their areas for `PdfEditor.AddTextLayer`. PdfPig writes hOCR, but only reads ALTO 4 and PAGE 2019-07-15 (`AltoXmlTextExporter.Deserialize`, `PageXmlTextExporter.Deserialize`). |
 
 ## Rasterizing and other output formats
 
